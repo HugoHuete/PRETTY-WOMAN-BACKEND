@@ -34,6 +34,8 @@ Registrar una compra al proveedor junto con los artículos comprados y sus varia
 9. Convertir el envío proveedor -> bodega desde USD a NIO y distribuirlo entre las variantes.
 10. Guardar la orden y sus productos en la misma operación.
 
+Las presentaciones nuevas reciben el color del catálogo si su nombre coincide con un único color, ignorando mayúsculas y espacios al inicio y al final. En una edición, las presentaciones reutilizadas conservan su color.
+
 ## Request esperado
 
 ```json

@@ -36,7 +36,7 @@ public class OrderService(IApplicationDbContext context, IMapper mapper, IMediaU
         await ValidateOrderRequestAsync(createOrderDTO);
 
         var nextProductCode = await GetNextProductCodeAsync();
-        var createdProducts = CreateProducts(createOrderDTO, nextProductCode);
+        var createdProducts = await CreateProductsAsync(createOrderDTO, nextProductCode);
         var products = createdProducts.Products;
         var productVariants = products.SelectMany(detail => detail.ProductVariants).ToList();
         var exchangeRate = await GetOrderExchangeRateAsync();
@@ -166,7 +166,7 @@ public class OrderService(IApplicationDbContext context, IMapper mapper, IMediaU
         await _context.SaveChangesAsync();
 
         var nextProductCode = await GetNextProductCodeAsync();
-        var createdProducts = CreateProducts(updateOrderDTO, nextProductCode, oldProducts);
+        var createdProducts = await CreateProductsAsync(updateOrderDTO, nextProductCode, oldProducts);
         var products = createdProducts.Products;
         _context.ProductPresentations.RemoveRange(obsoletePresentations);
 
@@ -822,7 +822,7 @@ public class OrderService(IApplicationDbContext context, IMapper mapper, IMediaU
         }
     }
 
-    private static CreatedProducts CreateProducts(CreateOrderDTO orderDTO, int nextProductCode, List<Product>? reusableProducts = null)
+    private async Task<CreatedProducts> CreateProductsAsync(CreateOrderDTO orderDTO, int nextProductCode, List<Product>? reusableProducts = null)
     {
         // En una edición, esta copia contiene los productos que ya pertenecen a la orden
         // y permite reutilizarlos por Id. En una creación es null, por lo que todos los
@@ -830,6 +830,14 @@ public class OrderService(IApplicationDbContext context, IMapper mapper, IMediaU
         var reusableDetails = reusableProducts?.ToList();
         var products = new List<Product>();
         var productCosts = new List<ProductPurchaseCost>();
+
+        var colors = orderDTO.Products.Count > 0
+            ? await _context.Colors.Select(color => new { color.Name, color.Id }).ToListAsync()
+            : [];
+        var colorIdsByName = colors
+            .GroupBy(color => color.Name, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Count() == 1)
+            .ToDictionary(group => group.Key, group => group.Single().Id, StringComparer.OrdinalIgnoreCase);
 
         foreach (var productDTO in orderDTO.Products)
         {
@@ -864,7 +872,13 @@ public class OrderService(IApplicationDbContext context, IMapper mapper, IMediaU
 
                     if (presentation is null)
                     {
-                        presentation = new ProductPresentation { Product = product };
+                        presentation = new ProductPresentation
+                        {
+                            Product = product,
+                            ColorId = presentationDTO.Name is { } name && colorIdsByName.TryGetValue(name, out var colorId)
+                                ? colorId
+                                : null
+                        };
                     }
 
                     presentation.Name = presentationDTO.Name;

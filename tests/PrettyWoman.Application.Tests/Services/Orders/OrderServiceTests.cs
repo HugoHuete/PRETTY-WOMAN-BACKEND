@@ -198,6 +198,25 @@ public class OrderServiceTests
         Assert.Equal("SOHO", order.SupplierName);
     }
 
+    [Theory]
+    [InlineData("  aZuL  ", 42)]
+    [InlineData("Azul estampado", null)]
+    [InlineData(null, null)]
+    public async Task CreateAsync_AssignsCatalogColorByPresentationName(string? name, int? expectedColorId)
+    {
+        await using var context = CreateContext();
+        await SeedCatalogAsync(context);
+        context.Colors.Add(new Color { Id = 42, Name = "Azul", HexCode = "#2C5DAA" });
+        await context.SaveChangesAsync();
+        var request = CreateOrderRequest("SOHO-COLOR", "Vestido");
+        request.Products.Single().Presentations.Single().Name = name;
+
+        await CreateService(context).CreateAsync(request);
+
+        context.ChangeTracker.Clear();
+        Assert.Equal(expectedColorId, (await context.ProductPresentations.SingleAsync()).ColorId);
+    }
+
     [Fact]
     public async Task CreateAsync_GroupedPresentationsPreserveSizesAndValues()
     {
