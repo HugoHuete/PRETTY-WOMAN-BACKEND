@@ -109,7 +109,7 @@ Configura también estos valores en el panel para que el worker pueda funcionar 
 
 Railway deja de aplicar **Config as Code** heredado el **1 de diciembre de 2026**. Migra la configuración heredada antes del corte y confirma que los ajustes del servicio sigan vigentes. Consulta la [guía de migración de Railway](https://docs.railway.com/infrastructure-as-code#migrating-from-config-as-code).
 
-Antes del primer despliegue, revisa la configuración efectiva del worker. Debe seleccionar `Dockerfile.worker` y el cron `0 8 * * 0`. Si aparece el Dockerfile de la API, `./efbundle` o `/health`, corrige la fuente de configuración antes de desplegar.
+Antes del primer despliegue, revisa la configuración efectiva del worker. Para la configuración desde el panel, selecciona el `Dockerfile` de la raíz y define `PRETTYWOMAN_DOCKER_TARGET=worker` solo en el servicio de limpieza. Confirma que el build publique `PrettyWoman.Workers.csproj` y que el despliegue mantenga el cron `0 8 * * 0`. Si el build publica `PrettyWoman.Api.csproj` o el despliegue tiene `./efbundle` o `/health`, corrige la configuración del servicio antes de activarlo.
 
 Despliega primero la API con la coordinación de rotación incluida y confirma que las migraciones estén aplicadas antes de activar el cron. El worker registra los totales eliminados y termina después de cada ejecución.
 
