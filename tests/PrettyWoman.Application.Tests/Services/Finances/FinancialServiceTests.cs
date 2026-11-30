@@ -168,6 +168,11 @@ public class FinancialServiceTests
             AmountNio = 30m,
             RefundedAt = julyDate
         });
+        context.PostSaleDeliveries.AddRange(
+            new PostSaleDelivery { SaleExchangeId = 1, DeliveryAgencyReconciliation = reconciliation, ShippingPaidToAgency = 100m },
+            new PostSaleDelivery { SaleExchangeId = 2, DeliveryAgencyReconciliation = reconciliation, ShippingChargedToClient = 50m, ShippingPaidToAgency = 30m },
+            new PostSaleDelivery { SaleExchangeId = 3, ShippingPaidToAgency = 200m },
+            new PostSaleDelivery { SaleReturnId = 1, DeliveryAgencyReconciliation = reconciliation, ShippingPaidToAgency = 60m });
         await context.SaveChangesAsync();
 
         var service = new FinancialService(context);
@@ -193,9 +198,10 @@ public class FinancialServiceTests
         Assert.Equal(30m, worksheet.Cell(juneRow, headers["Incidencias perdidas"]).GetValue<decimal>());
         Assert.Equal(50m, worksheet.Cell(juneRow, headers["Gastos manuales"]).GetValue<decimal>());
         Assert.Equal(870m, worksheet.Cell(juneRow, headers["Ingresos netos"]).GetValue<decimal>());
-        Assert.Equal(475m, worksheet.Cell(juneRow, headers["Ganancia bruta"]).GetValue<decimal>());
+        Assert.Equal(-80m, worksheet.Cell(juneRow, headers["Conciliación de envíos de cambios"]).GetValue<decimal>());
+        Assert.Equal(395m, worksheet.Cell(juneRow, headers["Ganancia bruta"]).GetValue<decimal>());
         Assert.Equal(185m, worksheet.Cell(juneRow, headers["Gastos totales"]).GetValue<decimal>());
-        Assert.Equal(290m, worksheet.Cell(juneRow, headers["Utilidad"]).GetValue<decimal>());
+        Assert.Equal(210m, worksheet.Cell(juneRow, headers["Utilidad"]).GetValue<decimal>());
 
         var julyRow = worksheet.RowsUsed().Single(row => row.Cell(2).GetString() == "julio").RowNumber();
         Assert.Equal(-30m, worksheet.Cell(julyRow, headers["Reembolsos de proveedor"]).GetValue<decimal>());
@@ -203,7 +209,15 @@ public class FinancialServiceTests
 
         var annualTotalRow = worksheet.RowsUsed().Single(row => row.Cell(2).GetString() == "2026 Total").RowNumber();
         Assert.Equal(870m, worksheet.Cell(annualTotalRow, headers["Ingresos netos"]).GetValue<decimal>());
-        Assert.Equal(270m, worksheet.Cell(annualTotalRow, headers["Utilidad"]).GetValue<decimal>());
+        Assert.Equal(-80m, worksheet.Cell(annualTotalRow, headers["Conciliación de envíos de cambios"]).GetValue<decimal>());
+        Assert.Equal(190m, worksheet.Cell(annualTotalRow, headers["Utilidad"]).GetValue<decimal>());
+
+        var summary = await service.GetMonthlySummaryAsync(2026, 2026);
+        var june = Assert.Single(summary.Years).Months.Single(month => month.Month == 6);
+        Assert.Equal(870m, june.IncomeNio);
+        Assert.Equal(395m, june.GrossProfitNio);
+        Assert.Equal(210m, june.UtilityNio);
+        Assert.Equal(190m, summary.GrandTotal.UtilityNio);
     }
 
     [Fact]

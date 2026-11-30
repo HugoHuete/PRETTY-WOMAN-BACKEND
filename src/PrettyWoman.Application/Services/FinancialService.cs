@@ -69,7 +69,6 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
         using var workbook = new ClosedXML.Excel.XLWorkbook();
         var worksheet = workbook.Worksheets.Add("Resumen financiero");
         worksheet.Cell(1, 1).Value = "Resumen financiero detallado (C$)";
-        worksheet.Range(1, 1, 1, 24).Merge();
         worksheet.Cell(1, 1).Style.Font.Bold = true;
         worksheet.Cell(1, 1).Style.Font.FontSize = 16;
 
@@ -78,11 +77,13 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
             "Año", "Mes", "Ventas brutas", "Comisiones de tarjeta", "Impuestos de tarjeta",
             "Devoluciones de productos", "Ingreso neto por cambios", "Ingresos netos",
             "Ganancia de productos", "Conciliación de envíos", "Conciliación de devoluciones",
+            "Conciliación de envíos de cambios",
             "Reembolso de envío original", "Ajuste por devolución recibida", "Ganancia de cambios",
             "Ajuste por devolución de cambio", "Ganancia bruta", "Gastos manuales",
             "Intereses de préstamos", "Incidencias perdidas", "Faltantes de compras",
             "Reembolsos de proveedor", "Gastos totales", "Utilidad", "% Utilidad"
         };
+        worksheet.Range(1, 1, 1, headers.Length).Merge();
         for (var column = 1; column <= headers.Length; column++)
             worksheet.Cell(2, column).Value = headers[column - 1];
 
@@ -106,8 +107,8 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
         }
 
         WriteMonthlySummaryTotalRow(worksheet, row, "Total general", totalsByMonth.Values);
-        worksheet.Range(3, 3, row, 23).Style.NumberFormat.Format = "#,##0.00;[Red]-#,##0.00;–";
-        worksheet.Range(3, 24, row, 24).Style.NumberFormat.Format = "0.00\"%\"";
+        worksheet.Range(3, 3, row, headers.Length - 1).Style.NumberFormat.Format = "#,##0.00;[Red]-#,##0.00;–";
+        worksheet.Range(3, headers.Length, row, headers.Length).Style.NumberFormat.Format = "0.00\"%\"";
         worksheet.Range(3, 1, row, headers.Length).Style.Alignment.Vertical = ClosedXML.Excel.XLAlignmentVerticalValues.Center;
         worksheet.SheetView.FreezeRows(2);
         worksheet.Columns().AdjustToContents();
@@ -304,6 +305,26 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
             .ToListAsync();
         foreach (var item in returnShippingMarginsByMonth)
             GetAccumulator(item.Year, item.Month).ReturnShippingReconciliationNio += item.Amount;
+
+        var exchangeShippingMarginsByMonth = await _context.PostSaleDeliveries.AsNoTracking()
+            .Where(delivery => delivery.SaleExchangeId.HasValue && delivery.DeliveryAgencyReconciliation != null &&
+                               (!startUtc.HasValue || delivery.DeliveryAgencyReconciliation.ReconciliationDate >= startUtc.Value) &&
+                               (!endUtcExclusive.HasValue || delivery.DeliveryAgencyReconciliation.ReconciliationDate < endUtcExclusive.Value))
+            .Select(delivery => new
+            {
+                Delivery = delivery,
+                LocalDate = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(delivery.DeliveryAgencyReconciliation!.ReconciliationDate, ManaguaTimeZoneId)
+            })
+            .GroupBy(item => new { item.LocalDate.Year, item.LocalDate.Month })
+            .Select(group => new
+            {
+                group.Key.Year,
+                group.Key.Month,
+                Amount = group.Sum(item => item.Delivery.ShippingChargedToClient - item.Delivery.ShippingPaidToAgency)
+            })
+            .ToListAsync();
+        foreach (var item in exchangeShippingMarginsByMonth)
+            GetAccumulator(item.Year, item.Month).ExchangeShippingReconciliationNio += item.Amount;
 
         var originalShippingRefundsByMonth = await _context.SaleReturns.AsNoTracking()
             .Where(saleReturn => saleReturn.StatusId != (int)SaleReturnStatusOption.Cancelled && saleReturn.RefundedAt.HasValue &&
@@ -830,6 +851,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
         public decimal ProductSalesGrossProfitNio { get; set; }
         public decimal SaleShippingReconciliationNio { get; set; }
         public decimal ReturnShippingReconciliationNio { get; set; }
+        public decimal ExchangeShippingReconciliationNio { get; set; }
         public decimal OriginalShippingRefundNio { get; set; }
         public decimal ReceivedReturnAdjustmentNio { get; set; }
         public decimal ExchangeOutboundProfitNio { get; set; }
@@ -842,7 +864,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
 
         public decimal IncomeNio => SalesNio + CardCommissionNio + CardIncomeTaxNio + ProductRefundsNio + ExchangeIncomeNio;
         public decimal GrossProfitNio => ProductSalesGrossProfitNio + CardCommissionNio + CardIncomeTaxNio + SaleShippingReconciliationNio +
-                                         ReturnShippingReconciliationNio + OriginalShippingRefundNio + ReceivedReturnAdjustmentNio +
+                                         ReturnShippingReconciliationNio + ExchangeShippingReconciliationNio + OriginalShippingRefundNio + ReceivedReturnAdjustmentNio +
                                          ExchangeOutboundProfitNio + ExchangeReturnAdjustmentNio;
         public decimal ExpensesNio => ManualExpensesNio + LoanInterestNio + LostInventoryIssuesNio + PurchaseShortageLossNio + SupplierRefundsNio;
 
@@ -856,6 +878,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
             ProductSalesGrossProfitNio += other.ProductSalesGrossProfitNio;
             SaleShippingReconciliationNio += other.SaleShippingReconciliationNio;
             ReturnShippingReconciliationNio += other.ReturnShippingReconciliationNio;
+            ExchangeShippingReconciliationNio += other.ExchangeShippingReconciliationNio;
             OriginalShippingRefundNio += other.OriginalShippingRefundNio;
             ReceivedReturnAdjustmentNio += other.ReceivedReturnAdjustmentNio;
             ExchangeOutboundProfitNio += other.ExchangeOutboundProfitNio;
@@ -901,7 +924,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
         {
             totals.SalesNio, totals.CardCommissionNio, totals.CardIncomeTaxNio, totals.ProductRefundsNio,
             totals.ExchangeIncomeNio, totals.IncomeNio, totals.ProductSalesGrossProfitNio,
-            totals.SaleShippingReconciliationNio, totals.ReturnShippingReconciliationNio,
+            totals.SaleShippingReconciliationNio, totals.ReturnShippingReconciliationNio, totals.ExchangeShippingReconciliationNio,
             totals.OriginalShippingRefundNio, totals.ReceivedReturnAdjustmentNio,
             totals.ExchangeOutboundProfitNio, totals.ExchangeReturnAdjustmentNio, totals.GrossProfitNio,
             totals.ManualExpensesNio, totals.LoanInterestNio, totals.LostInventoryIssuesNio,
