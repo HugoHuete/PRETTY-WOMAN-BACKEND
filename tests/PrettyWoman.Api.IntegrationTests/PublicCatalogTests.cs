@@ -18,6 +18,33 @@ namespace PrettyWoman.Api.IntegrationTests;
 public sealed class PublicCatalogTests(PrettyWomanApiFactory factory)
 {
     [Fact]
+    public async Task SelectionRead_AllowsCredentialedRequestsFromAdminFrontend()
+    {
+        const string origin = "http://localhost:5173";
+        using var client = factory.CreateClient();
+        var path = $"/api/v1/catalog/selections/{Guid.NewGuid()}";
+
+        using var preflight = new HttpRequestMessage(HttpMethod.Options, path);
+        preflight.Headers.Add("Origin", origin);
+        preflight.Headers.Add("Access-Control-Request-Method", "GET");
+        preflight.Headers.Add("Access-Control-Request-Headers", "authorization");
+        using var preflightResponse = await client.SendAsync(preflight);
+
+        Assert.Equal(HttpStatusCode.NoContent, preflightResponse.StatusCode);
+        Assert.Equal(origin, preflightResponse.Headers.GetValues("Access-Control-Allow-Origin").Single());
+        Assert.Equal("true", preflightResponse.Headers.GetValues("Access-Control-Allow-Credentials").Single());
+        Assert.Contains("authorization", preflightResponse.Headers.GetValues("Access-Control-Allow-Headers").Single(), StringComparison.OrdinalIgnoreCase);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Add("Origin", origin);
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(origin, response.Headers.GetValues("Access-Control-Allow-Origin").Single());
+        Assert.Equal("true", response.Headers.GetValues("Access-Control-Allow-Credentials").Single());
+    }
+
+    [Fact]
     public async Task SelectionRateLimit_UsesClientIpOnlyFromTrustedProxy()
     {
         using var app = factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>

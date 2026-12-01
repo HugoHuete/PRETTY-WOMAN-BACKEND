@@ -9,12 +9,12 @@ namespace PrettyWoman.Api.Controllers;
 
 [ApiController]
 [AllowAnonymous]
-[EnableCors("PublicCatalog")]
 [Route("api/v1/catalog/selections")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class SharedCatalogSelectionsController(SharedCatalogSelectionService selections) : ControllerBase
 {
     [HttpPost]
+    [EnableCors("PublicCatalog")]
     [EnableRateLimiting("CatalogSelectionCreation")]
     [RequestSizeLimit(8192)]
     public async Task<ActionResult<SelectionLinkDTO>> Create([FromBody] CreateSelectionDTO request,
@@ -33,6 +33,7 @@ public sealed class SharedCatalogSelectionsController(SharedCatalogSelectionServ
     }
 
     [HttpGet("{id:guid}")]
+    [EnableCors("SharedCatalogSelectionRead")]
     public async Task<ActionResult<SelectionDetailDTO>> Get(Guid id, CancellationToken cancellationToken)
     {
         var (detail, expired) = await selections.GetAsync(id, cancellationToken);

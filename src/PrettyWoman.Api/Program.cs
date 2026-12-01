@@ -89,6 +89,11 @@ builder.Services.AddCors(options =>
         : [catalogOrigin];
     options.AddPolicy("PublicCatalog", policy => policy.WithOrigins(catalogOrigins)
         .WithMethods("GET", "POST").WithHeaders("Content-Type", "Idempotency-Key"));
+    options.AddPolicy("SharedCatalogSelectionRead", policy => policy
+        .WithOrigins(catalogOrigins.Concat(adminOrigins).Distinct().ToArray())
+        .WithMethods("GET")
+        .WithHeaders("Authorization")
+        .AllowCredentials());
     options.AddPolicy(AdminFrontendCorsPolicy, policy =>
         policy.WithOrigins(adminOrigins)
             .AllowAnyHeader()
