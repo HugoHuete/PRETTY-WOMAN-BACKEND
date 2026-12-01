@@ -7,6 +7,7 @@ public class ProductQueryDTO
     public ProductAvailabilityFilter? Availability { get; set; }
     public List<int> Code { get; set; } = [];
     public bool CodeDescending { get; set; }
+    public List<int> ProductIds { get; set; } = [];
     public List<int> ProductVariantIds { get; set; } = [];
     public int? DiscountCampaignId { get; set; }
     public int? CategoryId { get; set; }

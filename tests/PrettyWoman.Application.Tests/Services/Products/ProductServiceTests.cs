@@ -277,6 +277,25 @@ public class ProductServiceTests
     }
 
     [Fact]
+    public async Task GetAllAsync_FiltersByProductIdsBeforePaginationAndKeepsAllSizes()
+    {
+        await using var context = CreateContext();
+        await SeedProductsAsync(context);
+        var service = CreateService(context);
+
+        var result = await service.GetAllAsync(new ProductQueryDTO
+        {
+            ProductIds = [1, 3, 9999], PageSize = 1
+        });
+
+        Assert.Equal(2, result.TotalCount);
+        var product = Assert.Single(result.Items);
+        Assert.Equal(1, product.Id);
+        Assert.Equal(new[] { 1, 2 }, product.Presentations.SelectMany(presentation => presentation.Sizes)
+            .Select(variant => variant.Id).Order().ToArray());
+    }
+
+    [Fact]
     public async Task GetAllAsync_FiltersByMultipleCodes()
     {
         await using var context = CreateContext();
