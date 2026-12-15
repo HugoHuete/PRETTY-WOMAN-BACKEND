@@ -102,8 +102,11 @@ public sealed class PublicCatalogService(IApplicationDbContext context, IMediaUr
             return null;
 
         var variants = ReadVariants(product, DateTime.UtcNow).ToArray();
-        return new(product.Id, product.Code, product.Name, variants.All(variant => variant.MaxQuantity == 0),
-            ReadImages(product), variants);
+        var availablePresentations = variants.Where(variant => variant.MaxQuantity > 0)
+            .Select(variant => variant.PresentationId).ToHashSet();
+        var images = ReadImages(product).Where(image =>
+            image.PresentationId is null || availablePresentations.Contains(image.PresentationId.Value)).ToArray();
+        return new(product.Id, product.Code, product.Name, availablePresentations.Count == 0, images, variants);
     }
 
     public async Task<CatalogFiltersDTO> FiltersAsync(CancellationToken cancellationToken = default)

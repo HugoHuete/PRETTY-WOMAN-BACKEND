@@ -256,7 +256,7 @@ public class PublicCatalogServiceTests
         var blue = new ProductPresentation { Product = product, Name = "Azul", SortOrder = 1 };
         blue.Color = new Color { Name = "Azul", HexCode = "#2C5DAA" };
         var pink = new ProductPresentation { Product = product, Name = "Rosa", SortOrder = 2 };
-        var black = new ProductPresentation { Product = product, Name = "Negro", SortOrder = 3 };
+        var black = new ProductPresentation { Product = product, Name = "Negro", SortOrder = 0 };
 
         foreach (var (color, size, stock) in new[] { (blue, small, 1), (pink, medium, 1), (black, small, 0) })
             context.ProductVariants.Add(new ProductVariant
@@ -266,6 +266,7 @@ public class PublicCatalogServiceTests
         var blueImage = CreateImage("azul.webp", blue, false);
         var pinkImage = CreateImage("rosa.webp", pink, true);
         var generalImage = CreateImage("general.webp", null, false);
+        product.ProductImages.Add(CreateImage("negro.webp", black, true));
         product.ProductImages.Add(blueImage);
         product.ProductImages.Add(pinkImage);
         product.ProductImages.Add(generalImage);
@@ -293,6 +294,12 @@ public class PublicCatalogServiceTests
         var cleared = Assert.Single((await service.ListAsync(new())).Items);
         Assert.Null(cleared.Colors.Single(option => option.Name == "Rosa").HexCode);
         context.ChangeTracker.Clear();
+        var detail = await service.GetAsync(product.Id);
+        Assert.NotNull(detail);
+        Assert.DoesNotContain(detail.Images, image => image.PresentationId == black.Id);
+        Assert.Equal("rosa.webp", detail.Images[0].Url);
+        Assert.Contains(detail.Variants, variant => variant.PresentationId == black.Id && variant.MaxQuantity == 0);
+
         Assert.Equal("rosa.webp", all.ImageUrl);
         Assert.Equal("azul.webp", filtered.ImageUrl);
 
