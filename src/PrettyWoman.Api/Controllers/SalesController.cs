@@ -98,7 +98,6 @@ public class SalesController(
     }
 
     /// <summary>Agrega productos entregados en selección para registrar los que el cliente decidirá conservar.</summary>
-    [Authorize(Policy = AppPolicies.RequireAdminRole)]
     [HttpPost("{id:int}/selection-holds")]
     public async Task<IActionResult> AddSelectionHolds(int id, [FromBody] List<CreateSaleSelectionProductDTO> selectionProducts)
     {
@@ -139,7 +138,6 @@ public class SalesController(
         => Ok(await _saleExchangeService.GetBySaleIdAsync(id));
 
     /// <summary>Registra un intercambio cuando el cliente devuelve productos y recibe otros a cambio.</summary>
-    [Authorize(Policy = AppPolicies.RequireAdminRole)]
     [HttpPost("{id:int}/exchanges")]
     public async Task<ActionResult<int>> CreateExchange(int id, [FromBody] CreateSaleExchangeDTO exchange)
     {
@@ -157,7 +155,6 @@ public class SalesController(
     }
 
     /// <summary>Registra el intercambio físico: la agencia entrega las prendas nuevas y recibe las retornadas en el mismo acto.</summary>
-    [Authorize(Policy = AppPolicies.RequireAdminRole)]
     [HttpPost("{id:int}/exchanges/{exchangeId:int}/handover")]
     public async Task<IActionResult> CompleteExchangeHandover(int id, int exchangeId)
     {
@@ -166,7 +163,6 @@ public class SalesController(
     }
 
     /// <summary>Confirma la recepción de un artículo devuelto para reincorporarlo al proceso de inventario.</summary>
-    [Authorize(Policy = AppPolicies.RequireAdminRole)]
     [HttpPost("{id:int}/exchanges/{exchangeId:int}/return-items/{returnItemId:int}/received")]
     public async Task<IActionResult> MarkExchangeReturnReceived(int id, int exchangeId, int returnItemId)
     {
@@ -291,7 +287,6 @@ public class SalesController(
     }
 
     /// <summary>Indica que el envío fue entregado pero quedan productos en selección por resolver.</summary>
-    [Authorize(Policy = AppPolicies.RequireAdminRole)]
     [HttpPost("{id:int}/deliveries/{deliveryId:int}/delivered-pending-selection")]
     public async Task<IActionResult> MarkDeliveryAsDeliveredPendingSelection(int id, int deliveryId)
     {
@@ -308,7 +303,6 @@ public class SalesController(
     }
 
     /// <summary>Finaliza un envío cuando la entrega y cualquier selección pendiente se completaron.</summary>
-    [Authorize(Policy = AppPolicies.RequireAdminRole)]
     [HttpPost("{id:int}/deliveries/{deliveryId:int}/complete")]
     public async Task<IActionResult> MarkDeliveryAsCompleted(int id, int deliveryId)
     {
@@ -317,7 +311,6 @@ public class SalesController(
     }
 
     /// <summary>Marca el envío como fallido cuando no pudo ser entregado.</summary>
-    [Authorize(Policy = AppPolicies.RequireAdminRole)]
     [HttpPost("{id:int}/deliveries/{deliveryId:int}/fail")]
     public async Task<IActionResult> MarkDeliveryAsFailed(int id, int deliveryId)
     {

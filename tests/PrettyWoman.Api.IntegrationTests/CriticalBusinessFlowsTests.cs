@@ -49,6 +49,32 @@ public class CriticalBusinessFlowsTests(PrettyWomanApiFactory factory)
     }
 
     [Fact]
+    public async Task EmployeeCanAddSelectionHoldsToSavedSale()
+    {
+        var product = await _factory.SeedProductAsync(quantity: 2, receivedQuantity: 2, availableQuantity: 2, salePrice: 500m);
+        using var employee = await CreateEmployeeClientAsync();
+        var created = await employee.PostAsJsonAsync("/api/v1/sales", new CreateSaleDTO
+        {
+            SaleChannelId = (int)SaleChannelOption.Whatsapp,
+            ProductVariants = [new CreateSaleProductDTO { ProductId = product.ProductVariantId, Quantity = 1 }]
+        });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = await created.Content.ReadFromJsonAsync<int>();
+
+        var response = await employee.PostAsJsonAsync($"/api/v1/sales/{id}/selection-holds", new[]
+        {
+            new CreateSaleSelectionProductDTO { ProductId = product.ProductVariantId, Quantity = 1 }
+        });
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var sale = await employee.GetFromJsonAsync<SaleDTO>($"/api/v1/sales/{id}");
+        Assert.NotNull(sale);
+        var hold = Assert.Single(sale.SelectionHolds);
+        Assert.Equal(product.ProductVariantId, hold.ProductId);
+        Assert.Equal((int)ProductHoldStatusOption.Active, hold.ProductHoldStatusId);
+    }
+
+    [Fact]
     public async Task EmployeeCanUpdatePendingSaleDelivery()
     {
         var product = await _factory.SeedProductAsync(quantity: 1, receivedQuantity: 1, availableQuantity: 1, salePrice: 500m);
@@ -402,15 +428,15 @@ public class CriticalBusinessFlowsTests(PrettyWomanApiFactory factory)
     }
 
     [Fact]
-    public async Task AdminCanCompleteExchange_AndMovesBothProductsThroughInventory()
+    public async Task EmployeeCanCompleteExchange_AndMovesBothProductsThroughInventory()
     {
         var original = await _factory.SeedProductAsync(quantity: 1, receivedQuantity: 1, availableQuantity: 1, salePrice: 500m);
         var replacement = await _factory.SeedProductAsync(quantity: 1, receivedQuantity: 1, availableQuantity: 1, salePrice: 700m);
-        using var admin = await CreateAdminClientAsync();
-        var saleId = await CreateSaleAsync(admin, original.ProductVariantId, initialPayment: 500m);
-        var originalSaleProductId = (await GetSaleAsync(admin, saleId)).ProductVariants.Single().Id;
+        using var employee = await CreateEmployeeClientAsync();
+        var saleId = await CreateSaleAsync(employee, original.ProductVariantId, initialPayment: 500m);
+        var originalSaleProductId = (await GetSaleAsync(employee, saleId)).ProductVariants.Single().Id;
 
-        var createExchange = await admin.PostAsJsonAsync($"/api/v1/sales/{saleId}/exchanges", new CreateSaleExchangeDTO
+        var createExchange = await employee.PostAsJsonAsync($"/api/v1/sales/{saleId}/exchanges", new CreateSaleExchangeDTO
         {
             ReturnItems = [new CreateExchangeReturnItemDTO { OriginalSaleProductId = originalSaleProductId, Quantity = 1, RecognizedUnitAmount = 500m }],
             OutboundItems = [new CreateExchangeOutboundItemDTO { ProductId = replacement.ProductVariantId, Quantity = 1, ItemTypeId = (int)ExchangeOutboundItemTypeOption.Replacement }]
@@ -418,10 +444,10 @@ public class CriticalBusinessFlowsTests(PrettyWomanApiFactory factory)
         Assert.Equal(HttpStatusCode.Created, createExchange.StatusCode);
         var exchangeId = await createExchange.Content.ReadFromJsonAsync<int>();
 
-        var handover = await admin.PostAsync($"/api/v1/sales/{saleId}/exchanges/{exchangeId}/handover", content: null);
+        var handover = await employee.PostAsync($"/api/v1/sales/{saleId}/exchanges/{exchangeId}/handover", content: null);
         Assert.Equal(HttpStatusCode.NoContent, handover.StatusCode);
-        var returnItemId = (await GetExchangesAsync(admin, saleId)).Single(item => item.Id == exchangeId).ReturnItems.Single().Id;
-        var receive = await admin.PostAsync($"/api/v1/sales/{saleId}/exchanges/{exchangeId}/return-items/{returnItemId}/received", content: null);
+        var returnItemId = (await GetExchangesAsync(employee, saleId)).Single(item => item.Id == exchangeId).ReturnItems.Single().Id;
+        var receive = await employee.PostAsync($"/api/v1/sales/{saleId}/exchanges/{exchangeId}/return-items/{returnItemId}/received", content: null);
 
         Assert.Equal(HttpStatusCode.NoContent, receive.StatusCode);
         Assert.Equal(1, (await _factory.GetProductStockAsync(original.ProductVariantId)).AvailableQuantity);
@@ -468,7 +494,7 @@ public class CriticalBusinessFlowsTests(PrettyWomanApiFactory factory)
     }
 
     [Fact]
-    public async Task Employee_CanCreateAndSendDelivery()
+    public async Task Employee_CanCreateSendAndCompleteDelivery()
     {
         var productVariant = await _factory.SeedProductAsync(quantity: 1, receivedQuantity: 1, availableQuantity: 1, salePrice: 500m);
         var location = await _factory.SeedDeliveryLocationAsync();
@@ -477,7 +503,8 @@ public class CriticalBusinessFlowsTests(PrettyWomanApiFactory factory)
         var sale = await employee.PostAsJsonAsync("/api/v1/sales", new CreateSaleDTO
         {
             SaleChannelId = (int)SaleChannelOption.Whatsapp,
-            ProductVariants = [new CreateSaleProductDTO { ProductId = productVariant.ProductVariantId, Quantity = 1 }]
+            ProductVariants = [new CreateSaleProductDTO { ProductId = productVariant.ProductVariantId, Quantity = 1 }],
+            PaymentMovements = [new CreateSalePaymentMovementDTO { PaymentMethodId = (int)PaymentMethodOption.Cash, ProductAmount = 500m }]
         });
         var saleId = await sale.Content.ReadFromJsonAsync<int>();
         var delivery = await employee.PostAsJsonAsync($"/api/v1/sales/{saleId}/deliveries", new CreateSaleDeliveryDTO
@@ -485,7 +512,7 @@ public class CriticalBusinessFlowsTests(PrettyWomanApiFactory factory)
             Code = $"EMP-{Guid.NewGuid():N}"[..20],
             MunicipalityId = location.MunicipalityId,
             DeliveryAgencyId = location.DeliveryAgencyId,
-            ShippingChargedToClient = 50m
+            ShippingChargedToClient = 0m
         });
         var deliveryId = await delivery.Content.ReadFromJsonAsync<int>();
 
@@ -494,6 +521,12 @@ public class CriticalBusinessFlowsTests(PrettyWomanApiFactory factory)
         Assert.Equal(HttpStatusCode.Created, sale.StatusCode);
         Assert.Equal(HttpStatusCode.Created, delivery.StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, send.StatusCode);
+
+        var complete = await employee.PostAsync($"/api/v1/sales/{saleId}/deliveries/{deliveryId}/complete", null);
+
+        Assert.Equal(HttpStatusCode.NoContent, complete.StatusCode);
+        var completedSale = await GetSaleAsync(employee, saleId);
+        Assert.Equal((int)DeliveryStatusCode.Completed, Assert.Single(completedSale.Deliveries).DeliveryStatusId);
     }
 
     [Fact]
@@ -530,20 +563,20 @@ public class CriticalBusinessFlowsTests(PrettyWomanApiFactory factory)
     }
 
     [Fact]
-    public async Task Employee_CannotRefundCancelOrManagePostSaleOperations()
+    public async Task Employee_CannotRefundCancelOrReconcile()
     {
         using var employee = await CreateEmployeeClientAsync();
 
         var refund = await employee.PostAsJsonAsync("/api/v1/sales/1/payment-movements/1/refunds", new RefundSalePaymentMovementDTO());
         var cancel = await employee.PostAsync("/api/v1/sales/1/cancel", content: null);
         var returnRequest = await employee.PostAsJsonAsync("/api/v1/sales/1/returns", new CreateSaleReturnDTO());
-        var exchange = await employee.PostAsJsonAsync("/api/v1/sales/1/exchanges", new CreateSaleExchangeDTO());
+        var settlement = await employee.PostAsJsonAsync("/api/v1/sales/1/exchanges/1/settlement", new { });
         var reconciliation = await employee.PostAsJsonAsync("/api/v1/deliveryagencyreconciliations", new { });
 
         Assert.Equal(HttpStatusCode.Forbidden, refund.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, cancel.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, returnRequest.StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, exchange.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, settlement.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, reconciliation.StatusCode);
     }
 
