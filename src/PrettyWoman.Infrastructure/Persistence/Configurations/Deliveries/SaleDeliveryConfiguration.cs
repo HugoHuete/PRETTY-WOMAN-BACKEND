@@ -31,6 +31,7 @@ public class SaleDeliveryConfiguration : IEntityTypeConfiguration<SaleDelivery>
         builder.HasOne(x => x.DeliveryAgencyReconciliation).WithMany(x => x.Deliveries).HasForeignKey(x => x.DeliveryAgencyReconciliationId).OnDelete(DeleteBehavior.Restrict);
 
         builder.HasIndex(x => x.CreatedAt);
+        builder.HasIndex(x => new { x.DeliveryDate, x.CreatedAt, x.Id });
         builder.HasIndex(x => x.MunicipalityId);
         builder.HasIndex(x => x.DeliveryAgencyId);
         builder.HasIndex(x => x.DeliveryStatusId);

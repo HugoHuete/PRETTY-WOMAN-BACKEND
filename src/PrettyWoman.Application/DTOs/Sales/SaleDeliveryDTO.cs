@@ -5,6 +5,7 @@ public class SaleDeliveryDTO
 {
     public int Id { get; set; }
     public DateTime CreatedAt { get; set; }
+    public DateOnly DeliveryDate { get; set; }
     public string Code { get; set; } = string.Empty;
     public int MunicipalityId { get; set; }
     public string? MunicipalityName { get; set; }

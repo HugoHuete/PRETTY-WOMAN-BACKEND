@@ -2172,6 +2172,7 @@ namespace PrettyWoman.Infrastructure.Migrations
                         .HasColumnName("merchandise_total_nio");
 
                     b.Property<int>("OrderStatusId")
+                        .IsConcurrencyToken()
                         .HasColumnType("integer")
                         .HasColumnName("order_status_id");
 
@@ -3197,6 +3198,7 @@ namespace PrettyWoman.Infrastructure.Migrations
                         .HasColumnName("allocated_shipping_cost_nio");
 
                     b.Property<int>("AvailableQuantity")
+                        .IsConcurrencyToken()
                         .HasColumnType("integer")
                         .HasColumnName("available_quantity");
 
@@ -3222,10 +3224,12 @@ namespace PrettyWoman.Infrastructure.Migrations
                         .HasColumnName("quantity");
 
                     b.Property<int>("ReceivedQuantity")
+                        .IsConcurrencyToken()
                         .HasColumnType("integer")
                         .HasColumnName("received_quantity");
 
                     b.Property<int>("ReservedQuantity")
+                        .IsConcurrencyToken()
                         .HasColumnType("integer")
                         .HasColumnName("reserved_quantity");
 
@@ -3244,6 +3248,7 @@ namespace PrettyWoman.Infrastructure.Migrations
                         .HasColumnName("total_cost_nio");
 
                     b.Property<int>("UnavailableQuantity")
+                        .IsConcurrencyToken()
                         .HasColumnType("integer")
                         .HasColumnName("unavailable_quantity");
 
@@ -3607,6 +3612,10 @@ namespace PrettyWoman.Infrastructure.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("delivery_agency_reconciliation_id");
 
+                    b.Property<DateOnly>("DeliveryDate")
+                        .HasColumnType("date")
+                        .HasColumnName("delivery_date");
+
                     b.Property<int>("DeliveryStatusId")
                         .HasColumnType("integer")
                         .HasColumnName("delivery_status_id");
@@ -3663,6 +3672,9 @@ namespace PrettyWoman.Infrastructure.Migrations
 
                     b.HasIndex("UserId", "CreatedAt")
                         .HasDatabaseName("ix_sale_deliveries_user_id_created_at");
+
+                    b.HasIndex("DeliveryDate", "CreatedAt", "Id")
+                        .HasDatabaseName("ix_sale_deliveries_delivery_date_created_at_id");
 
                     b.HasIndex("SaleId", "CreatedAt", "Id")
                         .HasDatabaseName("ix_sale_deliveries_sale_id_created_at_id");

@@ -27,15 +27,8 @@ public class SaleDeliveryService(
         query.PageSize = Math.Clamp(query.PageSize, 1, 100);
 
         var deliveriesQuery = _context.SaleDeliveries.AsNoTracking().AsQueryable();
-        if (query.Date.HasValue)
-        {
-            if (query.Date.Value == DateOnly.MaxValue)
-                throw new AppBadRequestException("La fecha no puede ser 9999-12-31.");
-
-            var fromUtc = TimeZoneInfo.ConvertTimeToUtc(query.Date.Value.ToDateTime(TimeOnly.MinValue), NicaraguaTimeZone);
-            var toUtc = TimeZoneInfo.ConvertTimeToUtc(query.Date.Value.AddDays(1).ToDateTime(TimeOnly.MinValue), NicaraguaTimeZone);
-            deliveriesQuery = deliveriesQuery.Where(item => item.CreatedAt >= fromUtc && item.CreatedAt < toUtc);
-        }
+        if (query.Date is { } date)
+            deliveriesQuery = deliveriesQuery.Where(item => item.DeliveryDate == date);
         if (query.DeliveryStatusId.HasValue)
             deliveriesQuery = deliveriesQuery.Where(item => item.DeliveryStatusId == query.DeliveryStatusId.Value);
         if (query.DeliveryAgencyId.HasValue)
@@ -74,7 +67,8 @@ public class SaleDeliveryService(
 
         var totalCount = await deliveriesQuery.CountAsync();
         var items = await deliveriesQuery
-            .OrderByDescending(item => item.CreatedAt)
+            .OrderByDescending(item => item.DeliveryDate)
+            .ThenByDescending(item => item.CreatedAt)
             .ThenByDescending(item => item.Id)
             .Skip((query.Page - 1) * query.PageSize)
             .Take(query.PageSize)
@@ -83,6 +77,7 @@ public class SaleDeliveryService(
                 Id = item.Id,
                 SaleId = item.SaleId,
                 CreatedAt = item.CreatedAt,
+                DeliveryDate = item.DeliveryDate,
                 Code = item.Code,
                 DeliveryStatusId = item.DeliveryStatusId,
                 DeliveryStatusName = item.DeliveryStatus!.Name,
@@ -154,6 +149,8 @@ public class SaleDeliveryService(
 
         var delivery = new SaleDelivery
         {
+            DeliveryDate = deliveryRequest.DeliveryDate ?? DateOnly.FromDateTime(
+                TimeZoneInfo.ConvertTimeFromUtc(sale.SaleDate.NormalizeToUtc(), NicaraguaTimeZone)),
             Code = deliveryRequest.Code,
             SaleId = saleId,
             MunicipalityId = deliveryRequest.MunicipalityId,
@@ -362,6 +359,7 @@ public class SaleDeliveryService(
         if (deliveryRequest.HasDeliveryAddress) delivery.DeliveryAddress = deliveryRequest.DeliveryAddress;
         if (deliveryRequest.HasDeliveryAgencyId) delivery.DeliveryAgencyId = agency.Id;
         if (deliveryRequest.HasMunicipalityId) delivery.MunicipalityId = deliveryRequest.MunicipalityId!.Value;
+        if (deliveryRequest.DeliveryDate is { } deliveryDate) delivery.DeliveryDate = deliveryDate;
         if (deliveryRequest.HasCode) delivery.Code = deliveryRequest.Code!;
         if (deliveryRequest.HasShippingChargedToClient) delivery.ShippingChargedToClient = shippingChargedToClient;
         delivery.AmountToCollect = amountToCollect;

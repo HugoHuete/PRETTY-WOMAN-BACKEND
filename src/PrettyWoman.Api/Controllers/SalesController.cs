@@ -97,6 +97,14 @@ public class SalesController(
         return NoContent();
     }
 
+    /// <summary>Pasa unidades de una línea de venta a selección antes del despacho.</summary>
+    [HttpPost("{id:int}/products/{saleProductId:int}/move-to-selection")]
+    public async Task<IActionResult> MoveProductToSelection(int id, int saleProductId, MoveSaleProductToSelectionDTO request)
+    {
+        await _saleService.MoveProductToSelectionAsync(id, saleProductId, request);
+        return NoContent();
+    }
+
     /// <summary>Agrega productos entregados en selección para registrar los que el cliente decidirá conservar.</summary>
     [HttpPost("{id:int}/selection-holds")]
     public async Task<IActionResult> AddSelectionHolds(int id, [FromBody] List<CreateSaleSelectionProductDTO> selectionProducts)

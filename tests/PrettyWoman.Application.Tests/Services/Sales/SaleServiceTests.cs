@@ -274,6 +274,7 @@ public class SaleServiceTests
         var product = await AddProductAsync(context, availableQuantity: 1, salePrice: 500m, unitCostNio: 200m);
         var request = new CreateSaleDTO
         {
+            SaleDate = new DateTime(2026, 12, 17, 2, 0, 0, DateTimeKind.Utc),
             SaleChannelId = (int)SaleChannelOption.Whatsapp,
             ProductVariants = [new CreateSaleProductDTO { ProductId = product.Id, Quantity = 1, DiscountSourceId = (int)DiscountSourceOption.None }],
             Delivery = new CreateSaleDeliveryDTO { Code = "SALE-DELIVERY", MunicipalityId = 1, DeliveryAgencyId = 1, ShippingChargedToClient = 50m },
@@ -286,6 +287,7 @@ public class SaleServiceTests
         var delivery = Assert.Single(sale.Deliveries);
         var payment = Assert.Single(sale.PaymentMovements);
         Assert.Equal((int)SaleStatusOption.ReadyForDelivery, sale.SaleStatusId);
+        Assert.Equal(new DateOnly(2026, 12, 16), delivery.DeliveryDate);
         Assert.Equal(0m, delivery.AmountToCollect);
         Assert.Equal(delivery.Id, payment.SaleDeliveryId);
         Assert.Equal(550m, payment.GrossAmount);
@@ -2026,6 +2028,7 @@ public class SaleServiceTests
 
         var saleId = await service.CreateAsync(new CreateSaleDTO
         {
+            SaleDate = new DateTime(2026, 12, 17, 2, 0, 0, DateTimeKind.Utc),
             SaleChannelId = (int)SaleChannelOption.Whatsapp,
             ProductVariants = [new CreateSaleProductDTO { ProductId = productVariant.Id, Quantity = 1, DiscountSourceId = (int)DiscountSourceOption.None }]
         });
@@ -2042,6 +2045,7 @@ public class SaleServiceTests
         var delivery = await context.SaleDeliveries.SingleAsync(item => item.Id == deliveryId);
         var sale = await context.Sales.SingleAsync(item => item.Id == saleId);
         var reservedProduct = await context.ProductVariants.SingleAsync(item => item.Id == productVariant.Id);
+        Assert.Equal(new DateOnly(2026, 12, 16), delivery.DeliveryDate);
         Assert.Equal(550m, delivery.AmountToCollect);
         Assert.Equal("De la rotonda 2 cuadras al norte", delivery.DeliveryAddress);
         Assert.Equal((int)SaleStatusOption.ReadyForDelivery, sale.SaleStatusId);
@@ -2584,6 +2588,143 @@ public class SaleServiceTests
         Assert.Equal(350m, delivery.AmountToCollect);
     }
     [Fact]
+    public async Task ReplaceProductsAsync_RejectsStaleSelectionTargetAfterHoldIsResolved()
+    {
+        await using var context = CreateContext();
+        await SeedCatalogAsync(context);
+        context.ProductHoldStatuses.AddRange(
+            new ProductHoldStatus { Id = (int)ProductHoldStatusOption.Active, Name = nameof(ProductHoldStatusOption.Active) },
+            new ProductHoldStatus { Id = (int)ProductHoldStatusOption.AwaitingReturn, Name = nameof(ProductHoldStatusOption.AwaitingReturn) });
+        await context.SaveChangesAsync();
+        var sold = await AddProductAsync(context, availableQuantity: 1, salePrice: 900m, unitCostNio: 200m);
+        var selection = await AddProductAsync(context, availableQuantity: 1, salePrice: 990m, unitCostNio: 200m);
+        var service = CreateService(context);
+        var saleId = await service.CreateAsync(new CreateSaleDTO
+        {
+            SaleChannelId = (int)SaleChannelOption.Whatsapp,
+            SaleStatusId = (int)SaleStatusOption.Reserved,
+            ProductVariants = [new CreateSaleProductDTO { ProductId = sold.Id, Quantity = 1 }]
+        });
+        var original = await service.GetByIdAsync(saleId);
+        var lineId = original.ProductVariants.Single().Id;
+        var request = new ReplaceSaleProductsDTO
+        {
+            ProductVariants = [new ReplaceSaleProductDTO { SaleProductId = lineId, ProductId = sold.Id, Quantity = 1 }],
+            SelectionVersion = original.SelectionVersion,
+            SelectionTargets = [new CreateSaleSelectionProductDTO { ProductId = selection.Id, Quantity = 1 }]
+        };
+
+        await service.ReplaceProductsAsync(saleId, request);
+        await Assert.ThrowsAsync<AppCustomException>(() => service.ReplaceProductsAsync(saleId, request));
+
+        var hold = await context.ProductHolds.SingleAsync(item => item.SaleId == saleId);
+        await service.ResolveSelectionHoldAsync(saleId, hold.Id, new ResolveSelectionHoldDTO { Selected = false });
+
+        var conflict = await Assert.ThrowsAsync<AppCustomException>(() => service.ReplaceProductsAsync(saleId, request));
+        Assert.Contains("La selección cambió", conflict.Message);
+
+        var sale = await service.GetByIdAsync(saleId);
+        Assert.Equal(lineId, Assert.Single(sale.ProductVariants).Id);
+        Assert.Equal(900m, sale.Total);
+        Assert.Equal(hold.Id, (await context.ProductHolds.SingleAsync(item => item.SaleId == saleId)).Id);
+        Assert.Equal((int)ProductHoldStatusOption.AwaitingReturn, hold.ProductHoldStatusId);
+        Assert.Equal(1, selection.AvailableQuantity);
+        Assert.Equal(0, selection.UnavailableQuantity);
+    }
+
+    [Fact]
+    public async Task ReplaceProductsAsync_PreservesInventoryAndHistoryOfConfirmedSelection()
+    {
+        await using var context = CreateContext();
+        await SeedCatalogAsync(context);
+        context.ProductHoldStatuses.AddRange(
+            new ProductHoldStatus { Id = (int)ProductHoldStatusOption.Active, Name = nameof(ProductHoldStatusOption.Active) },
+            new ProductHoldStatus { Id = (int)ProductHoldStatusOption.ConvertedToSale, Name = nameof(ProductHoldStatusOption.ConvertedToSale) });
+        await context.SaveChangesAsync();
+        var product = await AddProductAsync(context, availableQuantity: 2, salePrice: 990m, unitCostNio: 200m);
+        var service = CreateService(context);
+        var saleId = await service.CreateAsync(new CreateSaleDTO
+        {
+            SaleChannelId = (int)SaleChannelOption.Whatsapp,
+            SaleStatusId = (int)SaleStatusOption.Reserved,
+            SelectionProducts = [new CreateSaleSelectionProductDTO { ProductId = product.Id, Quantity = 1 }]
+        });
+        var hold = await context.ProductHolds.SingleAsync(item => item.SaleId == saleId);
+        await service.ResolveSelectionHoldAsync(saleId, hold.Id, new ResolveSelectionHoldDTO { Selected = true });
+        var sale = await service.GetByIdAsync(saleId);
+        var line = Assert.Single(sale.ProductVariants);
+
+        var error = await Assert.ThrowsAsync<AppBadRequestException>(() => service.ReplaceProductsAsync(saleId, new ReplaceSaleProductsDTO
+        {
+            SelectionVersion = sale.SelectionVersion,
+            SelectionTargets = [new CreateSaleSelectionProductDTO { ProductId = product.Id, Quantity = 1 }]
+        }));
+        Assert.Contains("Deshacer decisión", error.Message);
+
+        await service.ReplaceProductsAsync(saleId, new ReplaceSaleProductsDTO
+        {
+            ProductVariants = [new ReplaceSaleProductDTO { SaleProductId = line.Id, ProductId = product.Id, Quantity = 1 }]
+        });
+        Assert.Equal(1, product.AvailableQuantity);
+        Assert.Equal(0, product.ReservedQuantity);
+        Assert.Equal(0, product.UnavailableQuantity);
+        Assert.Equal((int)ProductHoldStatusOption.ConvertedToSale, hold.ProductHoldStatusId);
+        Assert.Equal(line.Id, (await context.InventoryMovements.SingleAsync(movement =>
+            movement.ProductHoldId == hold.Id &&
+            movement.InventoryMovementTypeId == (int)InventoryMovementTypeOption.SelectionConvertedToSale)).SaleProductId);
+
+        await service.UndoSelectionHoldResolutionAsync(saleId, hold.Id);
+        Assert.Equal((int)ProductHoldStatusOption.Active, hold.ProductHoldStatusId);
+        Assert.Equal(1, product.UnavailableQuantity);
+    }
+
+    [Fact]
+    public async Task MoveProductToSelectionAsync_ReusesReservedStockAndRecalculatesPaidSale()
+    {
+        await using var context = CreateContext();
+        await SeedCatalogAsync(context);
+        context.ProductHoldStatuses.Add(new ProductHoldStatus
+        {
+            Id = (int)ProductHoldStatusOption.Active,
+            Name = nameof(ProductHoldStatusOption.Active)
+        });
+        await context.SaveChangesAsync();
+        var product = await AddProductAsync(context, availableQuantity: 2, salePrice: 500m, unitCostNio: 200m);
+        var service = CreateService(context);
+        var saleId = await service.CreateAsync(new CreateSaleDTO
+        {
+            SaleChannelId = (int)SaleChannelOption.Whatsapp,
+            SaleStatusId = (int)SaleStatusOption.Reserved,
+            ProductVariants = [new CreateSaleProductDTO { ProductId = product.Id, Quantity = 2 }],
+            PaymentMovements = [new CreateSalePaymentMovementDTO { PaymentMethodId = (int)PaymentMethodOption.Cash, ProductAmount = 1000m }]
+        });
+        var lineId = (await service.GetByIdAsync(saleId)).ProductVariants.Single().Id;
+        var request = new MoveSaleProductToSelectionDTO { Quantity = 1, ExpectedQuantity = 2 };
+
+        await service.MoveProductToSelectionAsync(saleId, lineId, request);
+
+        var partial = await service.GetByIdAsync(saleId);
+        Assert.Equal(1, Assert.Single(partial.ProductVariants).Quantity);
+        Assert.Equal(1, Assert.Single(partial.SelectionHolds).Quantity);
+        Assert.Equal(500m, partial.Total);
+        Assert.Equal((int)SalePaymentStatusOption.RefundPending, partial.SalePaymentStatusId);
+        Assert.Equal(0, product.AvailableQuantity);
+        Assert.Equal(1, product.ReservedQuantity);
+        Assert.Equal(1, product.UnavailableQuantity);
+
+        await Assert.ThrowsAsync<AppBadRequestException>(() => service.MoveProductToSelectionAsync(saleId, lineId, request));
+        await service.MoveProductToSelectionAsync(saleId, lineId, new MoveSaleProductToSelectionDTO { Quantity = 1, ExpectedQuantity = 1 });
+
+        var converted = await service.GetByIdAsync(saleId);
+        Assert.Empty(converted.ProductVariants);
+        Assert.Equal(2, converted.SelectionHolds.Sum(hold => hold.Quantity));
+        Assert.Equal(0m, converted.Total);
+        Assert.Equal(0, product.AvailableQuantity);
+        Assert.Equal(0, product.ReservedQuantity);
+        Assert.Equal(2, product.UnavailableQuantity);
+    }
+
+    [Fact]
     public async Task UpdateDeliveryAsync_UpdatesAllowedFieldsAndRecalculatesAmountToCollect()
     {
         await using var context = CreateContext();
@@ -2605,6 +2746,7 @@ public class SaleServiceTests
         var deliveryId = await service.CreateDeliveryAsync(saleId, new CreateSaleDeliveryDTO
         {
             Code = "DEL-005",
+            DeliveryDate = new DateOnly(2026, 12, 17),
             MunicipalityId = 1,
             DeliveryAgencyId = 1,
             ClientId = 1,
@@ -2612,9 +2754,14 @@ public class SaleServiceTests
             DeliveryAddress = "Direccion original"
         });
 
+        var created = await context.SaleDeliveries.SingleAsync(item => item.Id == deliveryId);
+        var createdAt = created.CreatedAt;
+        Assert.Equal(new DateOnly(2026, 12, 17), created.DeliveryDate);
+
         await service.UpdateDeliveryAsync(saleId, deliveryId, new PatchSaleDeliveryDTO
         {
             Code = " DEL-005-UPDATED ",
+            DeliveryDate = new DateOnly(2026, 12, 18),
             MunicipalityId = 2,
             ClientId = 2,
             DeliveryAddress = " Nueva direccion ",
@@ -2623,6 +2770,14 @@ public class SaleServiceTests
 
         var delivery = await context.SaleDeliveries.SingleAsync(item => item.Id == deliveryId);
         Assert.Equal("DEL-005-UPDATED", delivery.Code);
+        Assert.Equal(new DateOnly(2026, 12, 18), delivery.DeliveryDate);
+        Assert.Equal(createdAt, delivery.CreatedAt);
+
+        var deliveryService = new SaleDeliveryService(context, new TestCurrentUserService(), new InventoryService(context));
+        var previousDay = await deliveryService.GetAllAsync(new SaleDeliveryQueryDTO { Date = new DateOnly(2026, 12, 17) });
+        var scheduledDay = await deliveryService.GetAllAsync(new SaleDeliveryQueryDTO { Date = new DateOnly(2026, 12, 18) });
+        Assert.Empty(previousDay.Items);
+        Assert.Equal(deliveryId, Assert.Single(scheduledDay.Items).Id);
         Assert.Equal(2, delivery.MunicipalityId);
         Assert.Equal(2, delivery.ClientId);
         Assert.Equal("Nueva direccion", delivery.DeliveryAddress);

@@ -24,6 +24,7 @@ public class SaleDTO
     public string? LatestDeliveryStatusName { get; set; }
     public bool HasPendingSelection { get; set; }
     public List<SaleProductDTO> ProductVariants { get; set; } = [];
+    public string? SelectionVersion { get; set; }
     public List<SaleSelectionHoldDTO> SelectionHolds { get; set; } = [];
     public List<SalePaymentMovementDTO> PaymentMovements { get; set; } = [];
     public List<SaleDeliveryDTO> Deliveries { get; set; } = [];

@@ -5,6 +5,7 @@ public class SaleDeliveryListItemDTO
     public int Id { get; set; }
     public int SaleId { get; set; }
     public DateTime CreatedAt { get; set; }
+    public DateOnly DeliveryDate { get; set; }
     public string Code { get; set; } = string.Empty;
     public int DeliveryStatusId { get; set; }
     public string? DeliveryStatusName { get; set; }

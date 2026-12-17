@@ -1,3 +1,6 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using PrettyWoman.Application.Common.Calculations;
 using PrettyWoman.Application.Common.Extensions;
@@ -168,6 +171,7 @@ public class SaleService(
     {
         var sale = await GetSaleWithDetailsAsync(id, asNoTracking: true);
         var saleDTO = MapSaleDTO(sale);
+        saleDTO.SelectionVersion = GetSelectionVersion(sale);
         saleDTO.TotalShippingChargedToClient = sale.Deliveries
             .Where(delivery => delivery.DeliveryStatusId != (int)DeliveryStatusCode.Cancelled)
             .Sum(delivery => delivery.ShippingChargedToClient);
@@ -280,6 +284,10 @@ public class SaleService(
         NormalizeSaleFields(patchSaleHeaderDTO);
         await ValidateSaleHeaderPatchAsync(patchSaleHeaderDTO);
 
+        await using var transaction = patchSaleHeaderDTO.HasSaleChannelId
+            ? await _context.BeginSalePaymentTransactionAsync(id)
+            : null;
+
         // Esta ruta cambia solo cabecera; productos, pagos y envios conservan su historial.
         var sale = await GetSaleWithDetailsAsync(id, asNoTracking: false);
         EnsureSaleHeaderCanBePatched(sale);
@@ -314,6 +322,7 @@ public class SaleService(
         if (patchSaleHeaderDTO.HasComments) sale.Comments = patchSaleHeaderDTO.Comments;
 
         await _context.SaveChangesAsync();
+        if (transaction is not null) await transaction.CommitAsync();
     }
 
     public async Task ReplaceProductsAsync(int id, ReplaceSaleProductsDTO replaceSaleProductsDTO)
@@ -321,10 +330,89 @@ public class SaleService(
         NormalizeSaleFields(replaceSaleProductsDTO);
         await ValidateSaleProductsReplacementAsync(replaceSaleProductsDTO);
 
+        await using var transaction = await _context.BeginSalePaymentTransactionAsync(id);
         var sale = await GetSaleWithDetailsAsync(id, asNoTracking: false);
         EnsureSaleProductsCanBeReplaced(sale);
-        ValidateReplacementLineReferences(sale, replaceSaleProductsDTO.ProductVariants);
-        await ValidateReplacementPostSaleReferencesAsync(sale, replaceSaleProductsDTO.ProductVariants);
+        var holds = await BuildSelectionTargetHoldsAsync(sale, replaceSaleProductsDTO.SelectionTargets, replaceSaleProductsDTO.SelectionVersion);
+        await ReplaceProductsAsync(sale, replaceSaleProductsDTO.ProductVariants, holds);
+        if (transaction is not null) await transaction.CommitAsync();
+    }
+
+    private async Task<List<ProductHold>> BuildSelectionTargetHoldsAsync(Sale sale, List<CreateSaleSelectionProductDTO> targets, string? selectionVersion)
+    {
+        if (targets.Count == 0) return [];
+        EnsureSelectionCanBeAdded(sale);
+        if (!string.Equals(selectionVersion, GetSelectionVersion(sale), StringComparison.Ordinal))
+            throw new AppCustomException("La selección cambió. Recarga la venta antes de volver a guardar.", HttpStatusCode.Conflict);
+
+        var activeQuantities = sale.ProductHolds
+            .Where(hold => hold.ProductHoldStatusId == (int)ProductHoldStatusOption.Active)
+            .GroupBy(hold => hold.ProductId)
+            .ToDictionary(group => group.Key, group => group.Sum(hold => hold.Quantity));
+        var additions = new List<CreateSaleSelectionProductDTO>();
+        var seenProducts = new HashSet<int>();
+        foreach (var target in targets)
+        {
+            var currentQuantity = activeQuantities.GetValueOrDefault(target.ProductId);
+            if (!seenProducts.Add(target.ProductId) || target.Quantity < currentQuantity)
+                throw new AppBadRequestException("La selección cambió o contiene variantes duplicadas. Recarga la venta e intenta nuevamente.");
+            if (target.Quantity > currentQuantity)
+                additions.Add(new CreateSaleSelectionProductDTO
+                {
+                    ProductId = target.ProductId,
+                    Quantity = target.Quantity - currentQuantity,
+                    Comments = target.Comments
+                });
+        }
+
+        var variants = await LoadProductsByIdsAsync(additions.Select(item => item.ProductId));
+        return CreateSelectionHolds(additions, variants);
+    }
+
+    private static string GetSelectionVersion(Sale sale)
+    {
+        var snapshot = string.Join(';', sale.ProductHolds.OrderBy(hold => hold.Id).Select(hold =>
+            FormattableString.Invariant($"{hold.Id}:{hold.ProductId}:{hold.Quantity}:{hold.ProductHoldStatusId}:{hold.UpdatedAt?.Ticks}")));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot)));
+    }
+
+    public async Task MoveProductToSelectionAsync(int saleId, int saleProductId, MoveSaleProductToSelectionDTO request)
+    {
+        await using var transaction = await _context.BeginSalePaymentTransactionAsync(saleId);
+        var sale = await GetSaleWithDetailsAsync(saleId, asNoTracking: false);
+        EnsureSelectionCanBeAdded(sale);
+
+        var line = sale.ProductVariants.SingleOrDefault(item => item.Id == saleProductId)
+            ?? throw new AppNotFoundException("La prenda ya no está en la venta.");
+        if (line.Quantity != request.ExpectedQuantity)
+            throw new AppBadRequestException("La cantidad de la prenda cambió. Recarga la venta e intenta nuevamente.");
+        if (request.Quantity <= 0 || request.Quantity > line.Quantity)
+            throw new AppBadRequestException("La cantidad debe estar entre uno y las unidades de la línea.");
+
+        var remaining = line.Quantity - request.Quantity;
+        var replacements = sale.ProductVariants
+            .Where(item => item.Id != saleProductId || remaining > 0)
+            .Select(item => new ReplaceSaleProductDTO
+            {
+                SaleProductId = item.Id,
+                ProductId = item.ProductId,
+                Quantity = item.Id == saleProductId ? remaining : item.Quantity,
+                DiscountAmount = item.DiscountAmount,
+                DiscountSourceId = item.DiscountSourceId,
+                DiscountCampaignId = item.DiscountCampaignId
+            }).ToList();
+        var hold = CreateSelectionHolds(
+            [new CreateSaleSelectionProductDTO { ProductId = line.ProductId, Quantity = request.Quantity }],
+            [line.ProductVariant!]).Single();
+
+        await ReplaceProductsAsync(sale, replacements, [hold]);
+        if (transaction is not null) await transaction.CommitAsync();
+    }
+
+    private async Task ReplaceProductsAsync(Sale sale, List<ReplaceSaleProductDTO> replacements, List<ProductHold> selectionHolds)
+    {
+        ValidateReplacementLineReferences(sale, replacements);
+        await ValidateReplacementPostSaleReferencesAsync(sale, replacements);
 
         // El request representa el estado final completo de la venta. Las líneas existentes que
         // no aparezcan mediante SaleProductId se consideran eliminadas.
@@ -333,15 +421,23 @@ public class SaleService(
             .Where(movement => movement.SaleProductId.HasValue && saleProductIds.Contains(movement.SaleProductId.Value))
             .ToListAsync();
         var inventoryBucket = GetInventoryBucketForSaleStatus(sale.SaleStatusId);
-        var requestedProducts = replaceSaleProductsDTO.ProductVariants.Cast<CreateSaleProductDTO>().ToList();
+        var requestedProducts = replacements.Cast<CreateSaleProductDTO>().ToList();
         var productVariants = await LoadProductsByIdsAsync(requestedProducts.Select(productVariant => productVariant.ProductId));
 
         var existingLines = sale.ProductVariants.ToDictionary(productVariant => productVariant.Id);
-        var retainedLineIds = replaceSaleProductsDTO.ProductVariants
+        var retainedLines = replacements
             .Where(productVariant => productVariant.SaleProductId.HasValue)
-            .Select(productVariant => productVariant.SaleProductId!.Value)
+            .ToDictionary(productVariant => productVariant.SaleProductId!.Value);
+        var confirmedLineIds = inventoryMovements
+            .Where(movement => movement.ProductHoldId.HasValue &&
+                movement.InventoryMovementTypeId == (int)InventoryMovementTypeOption.SelectionConvertedToSale)
+            .Select(movement => movement.SaleProductId!.Value)
             .ToHashSet();
-        var removedLines = sale.ProductVariants.Where(productVariant => !retainedLineIds.Contains(productVariant.Id)).ToList();
+        if (confirmedLineIds.Any(id => !retainedLines.TryGetValue(id, out var replacement) ||
+                replacement.Quantity != existingLines[id].Quantity))
+            throw new AppBadRequestException("Una prenda fue confirmada desde selección. Usa Deshacer decisión antes de quitarla o cambiar su cantidad.");
+
+        var removedLines = sale.ProductVariants.Where(productVariant => !retainedLines.ContainsKey(productVariant.Id)).ToList();
         var finalLines = new List<SaleProduct>();
         var requestedLineStates = new List<(
             SaleProduct Line,
@@ -351,7 +447,7 @@ public class SaleService(
 
         // Una línea con SaleProductId conserva su identidad y sus valores históricos de precio y costo.
         // Una línea sin SaleProductId es un producto nuevo y toma snapshots desde el catálogo actual.
-        foreach (var request in replaceSaleProductsDTO.ProductVariants)
+        foreach (var request in replacements)
         {
             SaleProduct line;
             var currentCommittedQuantity = 0;
@@ -359,6 +455,13 @@ public class SaleService(
             if (request.SaleProductId.HasValue)
             {
                 line = existingLines[request.SaleProductId.Value];
+                if (confirmedLineIds.Contains(line.Id))
+                {
+                    // La conversión ya movió la prenda fuera de inventario.
+                    UpdateExistingSaleProduct(line, request);
+                    finalLines.Add(line);
+                    continue;
+                }
 
                 // Se usa la cantidad neta del bucket actual, no solo la cantidad anterior de la línea,
                 // porque una transición o devolución previa pudo haber movido parte de esas unidades.
@@ -390,7 +493,8 @@ public class SaleService(
             productVariants,
             requestedLineStates,
             removedLines,
-            inventoryMovements);
+            inventoryMovements,
+            selectionHolds);
 
         // Primero se liberan las cantidades reducidas o eliminadas para que puedan cubrir aumentos
         // y líneas nuevas de la misma variante dentro de esta unidad de trabajo.
@@ -458,6 +562,9 @@ public class SaleService(
             movement.SaleProduct = state.Line;
         }
 
+        sale.ProductHolds.AddRange(selectionHolds);
+        ApplySelectionHoldsInventory(selectionHolds);
+
         sale.SalePaymentStatusId = SalePaymentMovementRules.ResolveStatus(totals.Total, paymentTotal);
         sale.Subtotal = totals.Subtotal;
         sale.TotalDiscount = totals.TotalDiscount;
@@ -472,21 +579,29 @@ public class SaleService(
         selectionProducts ??= [];
         await ValidateSelectionProductRequestAsync(selectionProducts);
 
+        await using var transaction = await _context.BeginSalePaymentTransactionAsync(saleId);
         var sale = await GetSaleWithDetailsAsync(saleId, asNoTracking: false);
-        EnsureSelectionIsAllowed(sale.SaleChannelId, selectionProducts.Count);
-        if (sale.SaleStatusId is (int)SaleStatusOption.Cancelled or (int)SaleStatusOption.Completed ||
-            sale.Deliveries.Any(delivery => delivery.DeliveryStatusId != (int)DeliveryStatusCode.Pending))
-            throw new AppBadRequestException("Solo se pueden agregar prendas para seleccion antes de enviar la venta.");
+        EnsureSelectionCanBeAdded(sale, selectionProducts.Count);
 
         var productVariants = await LoadSaleProductsAsync([], selectionProducts);
         var holds = CreateSelectionHolds(selectionProducts, productVariants);
         sale.ProductHolds.AddRange(holds);
         ApplySelectionHoldsInventory(holds);
         await _context.SaveChangesAsync();
+        if (transaction is not null) await transaction.CommitAsync();
+    }
+
+    private static void EnsureSelectionCanBeAdded(Sale sale, int selectionCount = 1)
+    {
+        EnsureSelectionIsAllowed(sale.SaleChannelId, selectionCount);
+        if (sale.SaleStatusId is not ((int)SaleStatusOption.Pending or (int)SaleStatusOption.Reserved or (int)SaleStatusOption.ReadyForDelivery) ||
+            sale.Deliveries.Any(delivery => delivery.DeliveryStatusId is not ((int)DeliveryStatusCode.Pending or (int)DeliveryStatusCode.Cancelled or (int)DeliveryStatusCode.Failed)))
+            throw new AppBadRequestException("Solo se pueden agregar prendas para seleccion antes de enviar la venta.");
     }
 
     public async Task ResolveSelectionHoldAsync(int saleId, int holdId, ResolveSelectionHoldDTO resolution)
     {
+        await using var transaction = await _context.BeginSalePaymentTransactionAsync(saleId);
         resolution.Comments = resolution.Comments.NormalizeOptional();
         var sale = await GetSaleWithDetailsAsync(saleId, asNoTracking: false);
         var hold = sale.ProductHolds.SingleOrDefault(item => item.Id == holdId)
@@ -548,10 +663,12 @@ public class SaleService(
         RecalculateSaleTotals(sale);
         await _deliveryService.SyncActiveAmountToCollectAsync(sale.Id, sale.Total, sale.PaymentMovements);
         await _context.SaveChangesAsync();
+        if (transaction is not null) await transaction.CommitAsync();
     }
 
     public async Task UndoSelectionHoldResolutionAsync(int saleId, int holdId)
     {
+        await using var transaction = await _context.BeginSalePaymentTransactionAsync(saleId);
         var sale = await GetSaleWithDetailsAsync(saleId, asNoTracking: false);
         if (sale.SaleStatusId is (int)SaleStatusOption.Cancelled or (int)SaleStatusOption.Completed)
             throw new AppBadRequestException("No se puede revertir la selección de una venta cancelada o completada.");
@@ -583,6 +700,7 @@ public class SaleService(
             hold.UpdatedAt = DateTime.UtcNow;
 
             await _context.SaveChangesAsync();
+            if (transaction is not null) await transaction.CommitAsync();
             return;
         }
 
@@ -643,10 +761,12 @@ public class SaleService(
         RecalculateSaleTotals(sale);
         await _deliveryService.SyncActiveAmountToCollectAsync(sale.Id, sale.Total, sale.PaymentMovements);
         await _context.SaveChangesAsync();
+        if (transaction is not null) await transaction.CommitAsync();
     }
 
     public async Task MarkSelectionHoldAsReturnedAsync(int saleId, int holdId)
     {
+        await using var transaction = await _context.BeginSalePaymentTransactionAsync(saleId);
         var sale = await GetSaleWithDetailsAsync(saleId, asNoTracking: false);
         var hold = sale.ProductHolds.SingleOrDefault(item => item.Id == holdId)
             ?? throw new AppNotFoundException($"La prenda en seleccion con id {holdId} no existe para la venta indicada.");
@@ -656,6 +776,7 @@ public class SaleService(
         hold.ProductHoldStatusId = (int)ProductHoldStatusOption.NotSelected;
         hold.UpdatedAt = DateTime.UtcNow;
         await _context.SaveChangesAsync();
+        if (transaction is not null) await transaction.CommitAsync();
     }
 
     public Task<int> CreateDeliveryAsync(int saleId, CreateSaleDeliveryDTO delivery)
@@ -719,6 +840,7 @@ public class SaleService(
 
     public async Task CancelAsync(int id)
     {
+        await using var transaction = await _context.BeginSalePaymentTransactionAsync(id);
         var sale = await GetSaleWithDetailsAsync(id, asNoTracking: false);
         EnsureSaleCanBeCancelled(sale);
 
@@ -744,6 +866,7 @@ public class SaleService(
 
         sale.SaleStatusId = (int)SaleStatusOption.Cancelled;
         await _context.SaveChangesAsync();
+        if (transaction is not null) await transaction.CommitAsync();
     }
 
     public async Task<int> AddPaymentMovementAsync(int saleId, CreateSalePaymentMovementDTO paymentMovement)
@@ -840,7 +963,7 @@ public class SaleService(
     private async Task ValidateSaleProductsReplacementAsync(ReplaceSaleProductsDTO saleDTO)
         => await ValidateProductRequestAsync(
             saleDTO.ProductVariants.Cast<CreateSaleProductDTO>().ToList(),
-            [],
+            saleDTO.SelectionTargets,
             requireAtLeastOne: true);
 
     private static void ValidateReplacementLineReferences(Sale sale, List<ReplaceSaleProductDTO> requests)
@@ -1080,18 +1203,24 @@ public class SaleService(
             int CurrentCommittedQuantity,
             int TargetCommittedQuantity)> requestedLineStates,
         List<SaleProduct> removedLines,
-        IReadOnlyCollection<InventoryMovement> inventoryMovements)
+        IReadOnlyCollection<InventoryMovement> inventoryMovements,
+        List<ProductHold> selectionHolds)
     {
         // En estos estados todavía no existe un compromiso de inventario asociado a la venta.
         // Por eso debe estar disponible la cantidad final completa solicitada por producto.
+        var selectionQuantities = selectionHolds.GroupBy(hold => hold.ProductId)
+            .ToDictionary(group => group.Key, group => group.Sum(hold => hold.Quantity));
+        var requestedVariants = requestedProducts.Concat(selectionHolds.Select(hold => hold.ProductVariant!))
+            .DistinctBy(product => product.Id);
+
         if (!inventoryBucket.HasValue)
         {
             var requestedQuantities = requestedLineStates
                 .GroupBy(state => state.Request.ProductId)
                 .ToDictionary(group => group.Key, group => group.Sum(state => state.Request.Quantity));
-            foreach (var productVariant in requestedProducts)
+            foreach (var productVariant in requestedVariants)
             {
-                if (productVariant.AvailableQuantity < requestedQuantities[productVariant.Id])
+                if (productVariant.AvailableQuantity < requestedQuantities.GetValueOrDefault(productVariant.Id) + selectionQuantities.GetValueOrDefault(productVariant.Id))
                     throw new AppBadRequestException($"El producto con id {productVariant.Id} no tiene stock disponible suficiente.");
             }
 
@@ -1100,7 +1229,7 @@ public class SaleService(
 
         // Cuando la venta ya comprometió inventario, solo interesa la diferencia respecto a la cantidad
         // neta registrada. También se incluyen los productos eliminados porque liberarán unidades.
-        var productVariants = requestedProducts
+        var productVariants = requestedVariants
             .Concat(removedLines.Select(line => line.ProductVariant!))
             .DistinctBy(productVariant => productVariant.Id);
         foreach (var productVariant in productVariants)
@@ -1117,6 +1246,8 @@ public class SaleService(
             var requiredQuantity = requestedLineStates
                 .Where(state => state.Line.ProductId == productVariant.Id && state.TargetCommittedQuantity > state.CurrentCommittedQuantity)
                 .Sum(state => state.TargetCommittedQuantity - state.CurrentCommittedQuantity);
+
+            requiredQuantity += selectionQuantities.GetValueOrDefault(productVariant.Id);
 
             // Las unidades liberadas en esta misma operación pueden reutilizarse inmediatamente.
             if (productVariant.AvailableQuantity + releasedQuantity < requiredQuantity)
@@ -1524,7 +1655,11 @@ public class SaleService(
         if (saleDTO.HasComments) saleDTO.Comments = saleDTO.Comments.NormalizeOptional();
     }
 
-    private static void NormalizeSaleFields(ReplaceSaleProductsDTO saleDTO) => saleDTO.ProductVariants ??= [];
+    private static void NormalizeSaleFields(ReplaceSaleProductsDTO saleDTO)
+    {
+        saleDTO.ProductVariants ??= [];
+        saleDTO.SelectionTargets ??= [];
+    }
 
     private string ResolveUserId() => _currentUserService.UserId ?? "system";
 
@@ -1605,6 +1740,7 @@ public class SaleService(
             {
                 Id = delivery.Id,
                 CreatedAt = delivery.CreatedAt,
+                DeliveryDate = delivery.DeliveryDate,
                 Code = delivery.Code,
                 MunicipalityId = delivery.MunicipalityId,
                 MunicipalityName = delivery.Municipality?.Name,

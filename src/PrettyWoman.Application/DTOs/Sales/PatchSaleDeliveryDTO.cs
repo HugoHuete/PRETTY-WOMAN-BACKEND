@@ -11,6 +11,7 @@ public class PatchSaleDeliveryDTO
     private string? _code;
     private decimal? _shippingChargedToClient;
 
+    public DateOnly? DeliveryDate { get; set; }
     public int? ClientId
     {
         get => _clientId;

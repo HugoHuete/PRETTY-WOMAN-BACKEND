@@ -17,6 +17,7 @@ public class SaleDelivery
     public decimal? CollectionExchangeRate { get; set; }
     public decimal ShippingChargedToClient { get; set; }
     public decimal ShippingPaidToAgency { get; set; }
+    public DateOnly DeliveryDate { get; set; }
     public string? DeliveryAddress { get; set; }
     public required string UserId { get; set; }
     public string? Comments { get; set; }

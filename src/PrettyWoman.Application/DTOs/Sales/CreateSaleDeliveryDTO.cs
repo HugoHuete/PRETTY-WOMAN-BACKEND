@@ -9,6 +9,7 @@ public class CreateSaleDeliveryDTO
 
     public int MunicipalityId { get; set; }
     public int DeliveryAgencyId { get; set; }
+    public DateOnly? DeliveryDate { get; set; }
     public int? ClientId { get; set; }
     public decimal ShippingChargedToClient { get; set; }
     public string? DeliveryAddress { get; set; }

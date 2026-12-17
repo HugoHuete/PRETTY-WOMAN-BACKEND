@@ -12,6 +12,7 @@ public interface ISaleService
     Task<int> CreateMigrationAsync(CreateMigrationSaleDTO createSaleDTO);
     Task PatchHeaderAsync(int id, PatchSaleHeaderDTO patchSaleHeaderDTO);
     Task ReplaceProductsAsync(int id, ReplaceSaleProductsDTO replaceSaleProductsDTO);
+    Task MoveProductToSelectionAsync(int saleId, int saleProductId, MoveSaleProductToSelectionDTO request);
     Task AddSelectionHoldsAsync(int saleId, List<CreateSaleSelectionProductDTO> selectionProducts);
     Task ResolveSelectionHoldAsync(int saleId, int holdId, ResolveSelectionHoldDTO resolution);
     Task UndoSelectionHoldResolutionAsync(int saleId, int holdId);

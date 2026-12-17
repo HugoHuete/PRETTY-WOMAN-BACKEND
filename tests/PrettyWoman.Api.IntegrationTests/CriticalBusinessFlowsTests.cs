@@ -164,6 +164,55 @@ public class CriticalBusinessFlowsTests(PrettyWomanApiFactory factory)
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MoveToSelection_SerializesWithCancellationAndChannelChange(bool cancel)
+    {
+        var product = await _factory.SeedProductAsync(quantity: 1, receivedQuantity: 1, availableQuantity: 1, salePrice: 500m);
+        using var admin = await CreateAdminClientAsync();
+        var created = await admin.PostAsJsonAsync("/api/v1/sales", new CreateSaleDTO
+        {
+            SaleChannelId = (int)SaleChannelOption.Whatsapp,
+            SaleStatusId = (int)SaleStatusOption.Pending,
+            ProductVariants = [new CreateSaleProductDTO { ProductId = product.ProductVariantId, Quantity = 1 }]
+        });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var saleId = await created.Content.ReadFromJsonAsync<int>();
+        var line = Assert.Single((await GetSaleAsync(admin, saleId)).ProductVariants);
+
+        await using var ownerScope = _factory.Services.CreateAsyncScope();
+        var ownerContext = ownerScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var ownerService = ownerScope.ServiceProvider.GetRequiredService<ISaleService>();
+        await using var transaction = await ownerContext.BeginSalePaymentTransactionAsync(saleId);
+        Assert.NotNull(transaction);
+
+        await using var waitingScope = _factory.Services.CreateAsyncScope();
+        var waitingService = waitingScope.ServiceProvider.GetRequiredService<ISaleService>();
+        var waitingOperation = cancel
+            ? waitingService.CancelAsync(saleId)
+            : waitingService.PatchHeaderAsync(saleId, new PatchSaleHeaderDTO { SaleChannelId = (int)SaleChannelOption.InStoreSale });
+        await WaitForSaleLockAsync();
+        await ownerService.MoveProductToSelectionAsync(saleId, line.Id,
+            new MoveSaleProductToSelectionDTO { Quantity = 1, ExpectedQuantity = 1 });
+        await transaction.CommitAsync();
+
+        if (cancel)
+            await waitingOperation;
+        else
+            await Assert.ThrowsAsync<AppBadRequestException>(() => waitingOperation);
+
+        var sale = await GetSaleAsync(admin, saleId);
+        Assert.Empty(sale.ProductVariants);
+        Assert.Equal((int)SaleChannelOption.Whatsapp, sale.SaleChannelId);
+        Assert.Equal((int)(cancel ? SaleStatusOption.Cancelled : SaleStatusOption.Pending), sale.SaleStatusId);
+        Assert.Equal((int)(cancel ? ProductHoldStatusOption.NotSelected : ProductHoldStatusOption.Active),
+            Assert.Single(sale.SelectionHolds).ProductHoldStatusId);
+        var stock = await _factory.GetProductStockAsync(product.ProductVariantId);
+        Assert.Equal(cancel ? 1 : 0, stock.AvailableQuantity);
+        Assert.Equal(cancel ? 0 : 1, stock.UnavailableQuantity);
+    }
+
+    [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]
     [InlineData(false, true)]
