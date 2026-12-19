@@ -44,7 +44,7 @@ public class PublicCatalogServiceTests
         await context.SaveChangesAsync();
         context.ChangeTracker.Clear();
 
-        var items = await new PublicCatalogService(context, new Resolver()).NewCollectionAsync(default);
+        var items = await new PublicCatalogService(context, new Resolver()).NewCollectionAsync(new(), default);
 
         Assert.Collection(items,
             item =>

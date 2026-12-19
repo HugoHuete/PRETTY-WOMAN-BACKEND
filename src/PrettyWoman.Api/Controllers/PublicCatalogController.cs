@@ -13,8 +13,8 @@ namespace PrettyWoman.Api.Controllers;
 public sealed class PublicCatalogController(PublicCatalogService catalog) : ControllerBase
 {
     [HttpGet("new-collection")]
-    public Task<IReadOnlyList<CatalogProductDTO>> NewCollection(CancellationToken cancellationToken) =>
-        catalog.NewCollectionAsync(cancellationToken);
+    public Task<IReadOnlyList<CatalogProductDTO>> NewCollection([FromQuery] CatalogQueryDTO query, CancellationToken cancellationToken) =>
+        catalog.NewCollectionAsync(query, cancellationToken);
 
     [HttpGet("products")]
     public Task<CatalogPageDTO> List([FromQuery] CatalogQueryDTO query, CancellationToken cancellationToken) =>

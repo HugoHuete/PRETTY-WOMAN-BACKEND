@@ -919,7 +919,7 @@ El catálogo se publica como un sitio estático separado. Su API usa rutas anón
 
 #### Consultar el catálogo público
 
-`GET /api/v1/catalog/new-collection` es anónimo y devuelve HTTP 200 con un arreglo en el orden guardado. Devuelve `[]` si ninguna presentación es visible.
+`GET /api/v1/catalog/new-collection` es anónimo y devuelve HTTP 200 con un arreglo en el orden guardado. Devuelve `[]` si ninguna presentación es visible. Acepta los mismos filtros de categorías, subcategorías, tallas y descuentos que `GET /api/v1/catalog/products`. Por ejemplo, `GET /api/v1/catalog/new-collection?sizeId=1&onSale=true&sort=priceAsc`. Sin orden de precio conserva el orden manual.
 
 ```json
 [

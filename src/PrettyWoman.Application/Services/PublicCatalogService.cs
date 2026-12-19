@@ -10,22 +10,29 @@ public sealed class PublicCatalogService(IApplicationDbContext context, IMediaUr
 {
     public const int NewCollectionLimit = 60;
 
-    public async Task<IReadOnlyList<CatalogProductDTO>> NewCollectionAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<CatalogProductDTO>> NewCollectionAsync(CatalogQueryDTO request, CancellationToken cancellationToken)
     {
-        var products = await WithImages(WithVariants(context.Products.AsNoTracking()
+        var sizeIds = FilterIds(request.SizeIds, request.SizeId);
+        var products = await WithImages(WithVariants(FilterCategories(context.Products.AsNoTracking()
             .Where(product => product.IsPublishedInCatalog && product.ProductPresentations.Any(presentation =>
-                presentation.NewCollectionOrder != null && presentation.ProductVariants.Any(variant => variant.AvailableQuantity > 0)))))
+                presentation.NewCollectionOrder != null && presentation.ProductVariants.Any(variant => variant.AvailableQuantity > 0))), request)))
             .ToListAsync(cancellationToken);
         var now = DateTime.UtcNow;
-        return products.SelectMany(product => product.ProductPresentations
+        var items = products.SelectMany(product => product.ProductPresentations
                 .Where(presentation => presentation.NewCollectionOrder != null)
                 .Select(presentation => (Product: product, Presentation: presentation, Variants: presentation.ProductVariants
-                    .Where(variant => variant.AvailableQuantity > 0)
-                    .Select(variant => PriceVariant(product, presentation, variant, now)).ToArray())))
+                    .Where(variant => variant.AvailableQuantity > 0 && (sizeIds.Length == 0 || sizeIds.Contains(variant.SizeId)))
+                    .Select(variant => PriceVariant(product, presentation, variant, now))
+                    .Where(variant => !request.OnSale || variant.FinalPrice < variant.OriginalPrice).ToArray())))
             .Where(row => row.Variants.Length > 0)
             .OrderBy(row => row.Presentation.NewCollectionOrder).ThenBy(row => row.Presentation.Id)
-            .Select(row => Summarize(row.Product, row.Variants, ReadImages(row.Product)))
-            .ToArray();
+            .Select(row => Summarize(row.Product, row.Variants, ReadImages(row.Product)));
+        return request.Sort switch
+        {
+            "priceAsc" => items.OrderBy(item => item.FinalPrice).ToArray(),
+            "priceDesc" => items.OrderByDescending(item => item.FinalPrice).ToArray(),
+            _ => items.ToArray()
+        };
     }
 
     public async Task<IReadOnlyList<CollectionPresentationDTO>> CollectionPresentationsAsync(
@@ -81,24 +88,10 @@ public sealed class PublicCatalogService(IApplicationDbContext context, IMediaUr
     {
         var page = Math.Clamp(request.Page, 1, 100_000);
         var pageSize = Math.Clamp(request.PageSize, 1, 60);
-        var categoryIds = FilterIds(request.CategoryIds, request.CategoryId);
-        var subcategoryIds = FilterIds(request.SubcategoryIds, request.SubcategoryId);
         var sizeIds = FilterIds(request.SizeIds, request.SizeId);
-        var candidates = context.Products.AsNoTracking()
+        var candidates = FilterCategories(context.Products.AsNoTracking()
             .Where(product => product.IsPublishedInCatalog && product.ProductVariants.Any(variant =>
-                variant.AvailableQuantity > 0 && (sizeIds.Length == 0 || sizeIds.Contains(variant.SizeId))));
-        if (request.MatchAnyCategory && categoryIds.Length > 0 && subcategoryIds.Length > 0)
-        {
-            candidates = candidates.Where(product => subcategoryIds.Contains(product.SubcategoryId) ||
-                (product.Subcategory != null && categoryIds.Contains(product.Subcategory.CategoryId)));
-        }
-        else
-        {
-            if (categoryIds.Length > 0)
-                candidates = candidates.Where(product => product.Subcategory != null && categoryIds.Contains(product.Subcategory.CategoryId));
-            if (subcategoryIds.Length > 0)
-                candidates = candidates.Where(product => subcategoryIds.Contains(product.SubcategoryId));
-        }
+                variant.AvailableQuantity > 0 && (sizeIds.Length == 0 || sizeIds.Contains(variant.SizeId)))), request);
 
         var now = DateTime.UtcNow;
         if (!request.OnSale && request.Sort is not ("priceAsc" or "priceDesc"))
@@ -252,6 +245,25 @@ public sealed class PublicCatalogService(IApplicationDbContext context, IMediaUr
         product.ProductPresentations.OrderBy(presentation => presentation.SortOrder).ThenBy(presentation => presentation.Id)
             .SelectMany(presentation => presentation.ProductVariants.OrderBy(variant => variant.Size?.DisplayOrder)
                 .ThenBy(variant => variant.Id).Select(variant => PriceVariant(product, presentation, variant, now)));
+
+    private static IQueryable<Product> FilterCategories(IQueryable<Product> candidates, CatalogQueryDTO request)
+    {
+        var categoryIds = FilterIds(request.CategoryIds, request.CategoryId);
+        var subcategoryIds = FilterIds(request.SubcategoryIds, request.SubcategoryId);
+        if (request.MatchAnyCategory && categoryIds.Length > 0 && subcategoryIds.Length > 0)
+        {
+            candidates = candidates.Where(product => subcategoryIds.Contains(product.SubcategoryId) ||
+                (product.Subcategory != null && categoryIds.Contains(product.Subcategory.CategoryId)));
+        }
+        else
+        {
+            if (categoryIds.Length > 0)
+                candidates = candidates.Where(product => product.Subcategory != null && categoryIds.Contains(product.Subcategory.CategoryId));
+            if (subcategoryIds.Length > 0)
+                candidates = candidates.Where(product => subcategoryIds.Contains(product.SubcategoryId));
+        }
+        return candidates;
+    }
 
     private static int[] FilterIds(int[]? multiple, int? single) =>
         multiple is { Length: > 0 } ? multiple : single is int id ? [id] : [];
