@@ -913,3 +913,65 @@ El catálogo se publica como un sitio estático separado. Su API usa rutas anón
 - `GET /api/v1/catalog/selections/{id}` devuelve las líneas originales y los datos vigentes de precio y disponibilidad. El enlace tiene una vigencia de 30 días. Una selección vencida responde HTTP 410 mientras su fila exista. Después de la limpieza semanal, el mismo ID responde HTTP 404, igual que un ID desconocido. El catálogo público ya presenta un mensaje para ambas respuestas.
 - `/compartir/prendas/{id}` y `/compartir/selecciones/{id}` entregan metadatos Open Graph y continúan al catálogo. `Catalog__Origin` define el destino y el origen CORS de producción.
 - Si el Worker sirve las vistas previas bajo el dominio del catálogo, los encabezados autenticados de IP forman parte del contrato entre el Worker y la API. [Configuración del proxy de vistas previas](deployment/railway.md#vistas-previas-detrás-de-cloudflare-workers)
+
+
+### Nueva colección
+
+#### Consultar el catálogo público
+
+`GET /api/v1/catalog/new-collection` es anónimo y devuelve HTTP 200 con un arreglo en el orden guardado. Devuelve `[]` si ninguna presentación es visible.
+
+```json
+[
+  {
+    "id": 120,
+    "code": 7938,
+    "name": "Vestido midi floral",
+    "imageUrl": null,
+    "sizes": ["S", "M"],
+    "originalPrice": 1100,
+    "finalPrice": 990,
+    "hasPriceRange": false,
+    "colors": [{ "id": 502, "name": "Marfil", "imageUrl": null, "hexCode": "#FFFFF0" }]
+  }
+]
+```
+
+Cada elemento representa una presentación. `id` identifica el producto y `colors[0].id` identifica la presentación. Un producto puede aparecer varias veces. Usa el ID de presentación como clave de la tarjeta y para preseleccionar el color en el detalle. Las tallas y los precios en córdobas corresponden a las variantes disponibles de esa presentación y reflejan las campañas vigentes.
+
+Para aparecer, la presentación debe estar en la colección, pertenecer a un producto publicado y tener al menos una variante con stock disponible. Agotar existencias o retirar la publicación la oculta temporalmente y conserva su posición. Cuando vuelve a cumplir las condiciones, reaparece automáticamente.
+
+#### Gestionar la colección
+
+Las rutas bajo `/api/v1/products/new-collection` requieren una sesión con la política `RequireEmployeeRole`. Para guardar, usa el mecanismo habitual de autenticación y CSRF del panel.
+
+- `GET /api/v1/products/new-collection` devuelve HTTP 200 con toda la selección guardada en su orden, incluidas las presentaciones agotadas o de productos que dejaron de estar publicados.
+- `GET /api/v1/products/new-collection?search=7938` devuelve HTTP 200 con hasta 40 presentaciones de productos publicados. La búsqueda admite el código exacto de tienda o una parte del nombre del producto. Puede devolver presentaciones sin stock. Si no hay coincidencias, devuelve `[]`.
+
+Ambas consultas devuelven un arreglo con el mismo formato. Aquí `id` es el ID de la presentación.
+
+```json
+[
+  { "id": 502, "code": 7938, "productName": "Vestido midi floral", "name": "Marfil", "imageUrl": null },
+  { "id": 503, "code": 7938, "productName": "Vestido midi floral", "name": "Blanco", "imageUrl": null }
+]
+```
+
+`PUT /api/v1/products/new-collection` recibe un arreglo JSON directo con **todos** los IDs de presentación, en el orden deseado.
+
+```http
+PUT /api/v1/products/new-collection
+Content-Type: application/json
+
+[503, 502]
+```
+
+El guardado **reemplaza toda la colección** y responde HTTP 204 sin cuerpo. Si la colección actual es `[503, 502]`, enviar `[504]` quita ambas presentaciones y deja únicamente la 504. Para agregarla al final, envía `[503, 502, 504]`. Envía `[]` para vaciar la colección.
+
+La API devuelve HTTP 400 con `ProblemDetails` si hay IDs duplicados, IDs que no existen o más de 60 presentaciones. El campo `detail` describe la validación.
+
+```json
+{
+  "detail": "Selecciona hasta 60 presentaciones válidas y sin repetir."
+}
+```

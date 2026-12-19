@@ -8,6 +8,75 @@ namespace PrettyWoman.Application.Services;
 
 public sealed class PublicCatalogService(IApplicationDbContext context, IMediaUrlResolver media)
 {
+    public const int NewCollectionLimit = 60;
+
+    public async Task<IReadOnlyList<CatalogProductDTO>> NewCollectionAsync(CancellationToken cancellationToken)
+    {
+        var products = await WithImages(WithVariants(context.Products.AsNoTracking()
+            .Where(product => product.IsPublishedInCatalog && product.ProductPresentations.Any(presentation =>
+                presentation.NewCollectionOrder != null && presentation.ProductVariants.Any(variant => variant.AvailableQuantity > 0)))))
+            .ToListAsync(cancellationToken);
+        var now = DateTime.UtcNow;
+        return products.SelectMany(product => product.ProductPresentations
+                .Where(presentation => presentation.NewCollectionOrder != null)
+                .Select(presentation => (Product: product, Presentation: presentation, Variants: presentation.ProductVariants
+                    .Where(variant => variant.AvailableQuantity > 0)
+                    .Select(variant => PriceVariant(product, presentation, variant, now)).ToArray())))
+            .Where(row => row.Variants.Length > 0)
+            .OrderBy(row => row.Presentation.NewCollectionOrder).ThenBy(row => row.Presentation.Id)
+            .Select(row => Summarize(row.Product, row.Variants, ReadImages(row.Product)))
+            .ToArray();
+    }
+
+    public async Task<IReadOnlyList<CollectionPresentationDTO>> CollectionPresentationsAsync(
+        string? search, CancellationToken cancellationToken)
+    {
+        var query = context.ProductPresentations.AsNoTracking().Where(presentation => presentation.Product != null);
+        if (search is null)
+            query = query.Where(presentation => presentation.NewCollectionOrder != null)
+                .OrderBy(presentation => presentation.NewCollectionOrder).ThenBy(presentation => presentation.Id);
+        else
+        {
+            var term = search.Trim().ToLowerInvariant();
+            var isCode = int.TryParse(term, out var code);
+            query = query.Where(presentation => presentation.Product!.IsPublishedInCatalog &&
+                    ((isCode && presentation.Product.Code == code) || presentation.Product.Name.ToLower().Contains(term)))
+                .OrderByDescending(presentation => presentation.Product!.Code).ThenBy(presentation => presentation.Id)
+                .Take(40);
+        }
+
+        var presentations = await query.Include(presentation => presentation.Product!)
+            .ThenInclude(product => product.ProductImages).ThenInclude(image => image.MediaAsset)
+            .ThenInclude(asset => asset!.Variants).AsSplitQuery().ToListAsync(cancellationToken);
+        return presentations.Select(presentation =>
+        {
+            var product = presentation.Product!;
+            var images = ReadImages(product);
+            var image = images.FirstOrDefault(image => image.PresentationId == presentation.Id)
+                ?? images.FirstOrDefault(image => image.PresentationId is null);
+            return new CollectionPresentationDTO(presentation.Id, product.Code, product.Name, presentation.Name, image?.Url);
+        }).ToArray();
+    }
+
+    public async Task<bool> SaveNewCollectionAsync(int[] ids, CancellationToken cancellationToken)
+    {
+        if (ids.Length > NewCollectionLimit || ids.Distinct().Count() != ids.Length)
+            return false;
+
+        await using var transaction = await context.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        var presentations = await context.ProductPresentations.Where(presentation =>
+            presentation.NewCollectionOrder != null || ids.Contains(presentation.Id)).ToListAsync(cancellationToken);
+        var positions = ids.Select((id, index) => (id, index)).ToDictionary(item => item.id, item => item.index);
+        if (presentations.Count(presentation => positions.ContainsKey(presentation.Id)) != ids.Length)
+            return false;
+
+        foreach (var presentation in presentations)
+            presentation.NewCollectionOrder = positions.TryGetValue(presentation.Id, out var index) ? index : null;
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return true;
+    }
+
     public async Task<CatalogPageDTO> ListAsync(CatalogQueryDTO request, CancellationToken cancellationToken = default)
     {
         var page = Math.Clamp(request.Page, 1, 100_000);

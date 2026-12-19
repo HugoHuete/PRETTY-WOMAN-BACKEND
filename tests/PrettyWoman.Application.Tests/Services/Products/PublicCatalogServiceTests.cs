@@ -13,6 +13,53 @@ namespace PrettyWoman.Application.Tests.Services.Products;
 public class PublicCatalogServiceTests
 {
     [Fact]
+    public async Task NewCollectionAsync_ShowsOnlySelectedStockedPresentationsInCollectionOrder()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        await using var context = new ApplicationDbContext(options);
+        var product = new Product
+        {
+            IsPublishedInCatalog = true, Code = 123, Name = "Vestido", SupplierProductCode = "SKU-123",
+            Subcategory = new Subcategory { Name = "Vestidos", Category = new Category { Name = "Ropa" } }
+        };
+        var size = new Size { Name = "M", SizeGroup = new SizeGroup { Name = "Ropa" } };
+
+        void AddPresentation(string name, int? order, int stock, decimal price)
+        {
+            context.ProductVariants.Add(new ProductVariant
+            {
+                Product = product,
+                ProductPresentation = new ProductPresentation { Product = product, Name = name, NewCollectionOrder = order },
+                Size = size,
+                AvailableQuantity = stock,
+                SalePrice = price
+            });
+        }
+
+        AddPresentation("Marfil", 2, 1, 150m);
+        AddPresentation("Blanco", 1, 1, 100m);
+        AddPresentation("Negro", null, 1, 80m);
+        AddPresentation("Azul", 0, 0, 90m);
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var items = await new PublicCatalogService(context, new Resolver()).NewCollectionAsync(default);
+
+        Assert.Collection(items,
+            item =>
+            {
+                Assert.Equal("Blanco", Assert.Single(item.Colors!).Name);
+                Assert.Equal(100m, item.FinalPrice);
+            },
+            item =>
+            {
+                Assert.Equal("Marfil", Assert.Single(item.Colors!).Name);
+                Assert.Equal(150m, item.FinalPrice);
+            });
+    }
+
+    [Fact]
     public async Task ListAsync_SkipsProductThatSellsOutWhileLoadingPriceSortedPage()
     {
         var options = new DbContextOptionsBuilder<ApplicationDbContext>()

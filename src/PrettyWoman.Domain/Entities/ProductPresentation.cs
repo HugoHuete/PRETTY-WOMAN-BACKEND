@@ -7,6 +7,7 @@ public class ProductPresentation
     public string? Name { get; set; }
     public string? NormalizedName { get; set; }
     public int SortOrder { get; set; }
+    public int? NewCollectionOrder { get; set; }
 
     public int? ColorId { get; set; }
     public Color? Color { get; set; }

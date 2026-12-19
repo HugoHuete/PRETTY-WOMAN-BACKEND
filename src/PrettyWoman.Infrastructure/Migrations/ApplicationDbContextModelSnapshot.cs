@@ -3029,6 +3029,10 @@ namespace PrettyWoman.Infrastructure.Migrations
                         .HasColumnType("character varying(50)")
                         .HasColumnName("name");
 
+                    b.Property<int?>("NewCollectionOrder")
+                        .HasColumnType("integer")
+                        .HasColumnName("new_collection_order");
+
                     b.Property<string>("NormalizedName")
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)")
