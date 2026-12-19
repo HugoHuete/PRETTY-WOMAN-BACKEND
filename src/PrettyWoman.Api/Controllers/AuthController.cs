@@ -50,12 +50,11 @@ public class AuthController(
     [HttpPost("refresh")]
     public async Task<ActionResult<AuthResponseDTO>> Refresh()
     {
-        ValidateCsrfToken();
+        var csrfToken = ValidateCsrfToken();
         var refreshToken = Request.Cookies["refresh_token"]
             ?? throw new AppUnauthorizedException("Credenciales invalidas.");
         var session = await _authService.RefreshAsync(refreshToken);
-        Response.Cookies.Append("refresh_token", session.RefreshToken, CookieOptions());
-        session.Response.CsrfToken = Request.Cookies["csrf_token"];
+        session.Response.CsrfToken = SetSessionCookies(session.RefreshToken, csrfToken);
         return Ok(session.Response);
     }
 
@@ -145,18 +144,19 @@ public class AuthController(
     private string GetUserId()
         => User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "unknown";
 
-    private string SetSessionCookies(string refreshToken)
+    private string SetSessionCookies(string refreshToken, string? csrfToken = null)
     {
-        Response.Cookies.Append("refresh_token", refreshToken, CookieOptions());
-        var csrfToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+        var refreshOptions = CookieOptions();
+        Response.Cookies.Append("refresh_token", refreshToken, refreshOptions);
+        csrfToken ??= Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
             .TrimEnd('=')
             .Replace('+', '-')
             .Replace('/', '_');
-        Response.Cookies.Append("csrf_token", csrfToken, CookieOptions(httpOnly: false));
+        Response.Cookies.Append("csrf_token", csrfToken, CookieOptions(httpOnly: false, expires: refreshOptions.Expires));
         return csrfToken;
     }
 
-    private void ValidateCsrfToken()
+    private string ValidateCsrfToken()
     {
         if (!Request.Cookies.TryGetValue("csrf_token", out var csrfCookie) ||
             !Request.Headers.TryGetValue("X-CSRF-Token", out var csrfHeader) ||
@@ -164,9 +164,11 @@ public class AuthController(
         {
             throw new AppUnauthorizedException("Credenciales invalidas.");
         }
+
+        return csrfCookie;
     }
 
-    private CookieOptions CookieOptions(bool httpOnly = true)
+    private CookieOptions CookieOptions(bool httpOnly = true, DateTimeOffset? expires = null)
     {
         var secure = Request.IsHttps || !_environment.IsDevelopment();
         return new CookieOptions
@@ -175,7 +177,7 @@ public class AuthController(
             Secure = secure,
             SameSite = SameSiteMode.Lax,
             Path = "/api/v1/auth",
-            Expires = DateTimeOffset.UtcNow.AddDays(1)
+            Expires = expires ?? DateTimeOffset.UtcNow.AddDays(1)
         };
     }
 }

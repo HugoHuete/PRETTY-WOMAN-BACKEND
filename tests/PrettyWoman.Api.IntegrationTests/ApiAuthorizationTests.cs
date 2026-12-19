@@ -9,6 +9,7 @@ using PrettyWoman.Infrastructure.Persistence;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Net.Http.Headers;
 using PrettyWoman.Api.IntegrationTests.Infrastructure;
 using PrettyWoman.Application.DTOs.Auth;
 using PrettyWoman.Application.DTOs.Clients;
@@ -213,7 +214,16 @@ public class ApiAuthorizationTests(PrettyWomanApiFactory factory)
         var refreshedCookies = refreshResponse.Headers.GetValues("Set-Cookie").ToArray();
         var rotatedRefreshToken = GetCookie(refreshedCookies, "refresh_token");
         Assert.NotEqual(refreshCookie, rotatedRefreshToken);
-        Assert.DoesNotContain(refreshedCookies, value => value.StartsWith("csrf_token=", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(csrfCookie, GetCookie(refreshedCookies, "csrf_token"));
+        var parsedCookies = SetCookieHeaderValue.ParseList(refreshedCookies);
+        var refreshedCsrf = Assert.Single(parsedCookies, cookie => cookie.Name == "csrf_token");
+        var refreshedToken = Assert.Single(parsedCookies, cookie => cookie.Name == "refresh_token");
+        Assert.Equal(refreshedToken.Expires, refreshedCsrf.Expires);
+        Assert.True(refreshedCsrf.Expires > DateTimeOffset.UtcNow.AddHours(23));
+        Assert.Equal(refreshedToken.Path, refreshedCsrf.Path);
+        Assert.Equal(refreshedToken.SameSite, refreshedCsrf.SameSite);
+        Assert.True(refreshedCsrf.Secure);
+        Assert.False(refreshedCsrf.HttpOnly);
 
         // Dos pestañas pueden enviar el refresh anterior antes de recibir la cookie
         // nueva. Durante una ventana muy corta ambas deben converger al mismo token.
