@@ -705,6 +705,43 @@ public class ProductServiceTests
     }
 
     [Fact]
+    public async Task GetInventoryHistoryAsync_IncludesSoldOutVariantsWithoutMovements()
+    {
+        await using var context = CreateContext();
+        await SeedProductsAsync(context);
+        var movement = await context.InventoryMovements.SingleAsync(item => item.ProductId == 2);
+        context.InventoryMovements.Remove(movement);
+        await context.SaveChangesAsync();
+
+        var history = await CreateService(context).GetInventoryHistoryAsync(1, default);
+
+        var presentation = Assert.Single(history.Presentations);
+        Assert.Contains(presentation.Sizes, size => size.Id == 2 && size.SizeName == "M");
+        Assert.Equal(1, Assert.Single(history.Movements).ProductVariantId);
+    }
+
+    [Fact]
+    public async Task GetInventoryMovementsAsync_ReconstructsAvailableBalanceForTheSameVariant()
+    {
+        await using var context = CreateContext();
+        await SeedProductsAsync(context);
+        context.InventoryMovements.Add(new InventoryMovement
+        {
+            ProductId = 2,
+            InventoryMovementTypeId = (int)InventoryMovementTypeOption.PurchaseReceived,
+            FromStockBucketId = (int)InventoryStockBucketOption.External,
+            ToStockBucketId = (int)InventoryStockBucketOption.Available,
+            Quantity = 1,
+            MovementDate = new DateTime(2026, 7, 1, 8, 0, 0, DateTimeKind.Utc)
+        });
+        await context.SaveChangesAsync();
+
+        var movements = await CreateService(context).GetInventoryMovementsAsync(1, 2);
+
+        Assert.Equal(new[] { 0, 1 }, movements.Select(movement => movement.AvailableQuantityAfter));
+    }
+
+    [Fact]
     public async Task GetInventoryMovementsAsync_FiltersByProductIdWhenProvided()
     {
         await using var context = CreateContext();

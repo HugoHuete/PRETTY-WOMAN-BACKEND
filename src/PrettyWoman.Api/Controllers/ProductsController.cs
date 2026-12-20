@@ -135,8 +135,12 @@ public class ProductsController(IProductService productService, IProductImageSer
     }
 
     [HttpGet("{productId:int}/inventory-movements")]
-    public async Task<ActionResult<IEnumerable<ProductInventoryMovementDTO>>> GetInventoryMovements(int productId)
+    public async Task<IActionResult> GetInventoryMovements(int productId, CancellationToken cancellationToken,
+        [FromQuery] bool includeVariants = false)
     {
+        if (includeVariants)
+            return Ok(await _productService.GetInventoryHistoryAsync(productId, cancellationToken));
+
         var movements = await _productService.GetInventoryMovementsAsync(productId);
         return Ok(movements);
     }

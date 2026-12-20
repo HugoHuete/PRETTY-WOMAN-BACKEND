@@ -14,5 +14,6 @@ public interface IProductService
     Task<IReadOnlyList<ProductColorDTO>> GetColorsAsync(CancellationToken cancellationToken);
     Task UpdatePresentationColorAsync(int productId, int presentationId, int? colorId, CancellationToken cancellationToken);
     Task UpdatePriceForPresentationAsync(int productId, int productPresentationId, UpdateProductPriceDTO request);
+    Task<ProductInventoryHistoryDTO> GetInventoryHistoryAsync(int productId, CancellationToken cancellationToken);
     Task<IEnumerable<ProductInventoryMovementDTO>> GetInventoryMovementsAsync(int productId, int? productVariantId = null);
 }

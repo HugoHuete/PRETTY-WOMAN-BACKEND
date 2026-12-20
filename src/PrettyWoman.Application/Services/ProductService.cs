@@ -369,6 +369,29 @@ public class ProductService(IApplicationDbContext context, IMediaUrlResolver med
         await _context.SaveChangesAsync();
     }
 
+    public async Task<ProductInventoryHistoryDTO> GetInventoryHistoryAsync(int productId, CancellationToken cancellationToken)
+    {
+        var movements = await GetInventoryMovementsAsync(productId);
+        var presentations = await _context.ProductPresentations
+            .AsNoTracking()
+            .Where(presentation => presentation.ProductId == productId)
+            .OrderBy(presentation => presentation.SortOrder)
+            .ThenBy(presentation => presentation.Name)
+            .ThenBy(presentation => presentation.Id)
+            .Select(presentation => new InventoryHistoryPresentationDTO(
+                presentation.Id,
+                presentation.Name,
+                presentation.ProductVariants
+                    .OrderBy(variant => variant.Size == null ? 0 : variant.Size.DisplayOrder)
+                    .ThenBy(variant => variant.Id)
+                    .Select(variant => new InventoryHistorySizeDTO(
+                        variant.Id, variant.SizeId, variant.Size == null ? null : variant.Size.Name))
+                    .ToList()))
+            .ToListAsync(cancellationToken);
+
+        return new ProductInventoryHistoryDTO(movements, presentations);
+    }
+
     public async Task<IEnumerable<ProductInventoryMovementDTO>> GetInventoryMovementsAsync(int productId, int? productVariantId = null)
     {
         var productExists = await _context.Products
@@ -401,7 +424,7 @@ public class ProductService(IApplicationDbContext context, IMediaUrlResolver med
             movementsQuery = movementsQuery.Where(movement => movement.ProductId == productVariantId.Value);
         }
 
-        return await movementsQuery
+        var movements = await movementsQuery
             .OrderByDescending(movement => movement.MovementDate)
             .ThenByDescending(movement => movement.CreatedAt)
             .ThenByDescending(movement => movement.Id)
@@ -423,14 +446,42 @@ public class ProductService(IApplicationDbContext context, IMediaUrlResolver med
                 ToStockBucketId = movement.ToStockBucketId,
                 ToStockBucketName = movement.ToStockBucket != null ? movement.ToStockBucket.Name : null,
                 Quantity = movement.Quantity,
+                AvailableQuantityAfter = movement.ProductVariant.AvailableQuantity,
                 OrderId = movement.OrderId,
                 SaleProductId = movement.SaleProductId,
+                SaleId = (movement.ExchangeReturnItem != null && movement.ExchangeReturnItem.SaleExchange != null
+                        ? (int?)movement.ExchangeReturnItem.SaleExchange.OriginalSaleId : null)
+                    ?? (movement.ExchangeOutboundItem != null && movement.ExchangeOutboundItem.SaleExchange != null
+                        ? (int?)movement.ExchangeOutboundItem.SaleExchange.OriginalSaleId : null)
+                    ?? (movement.SaleReturnItem != null && movement.SaleReturnItem.SaleReturn != null
+                        ? (int?)movement.SaleReturnItem.SaleReturn.OriginalSaleId : null)
+                    ?? (movement.SaleProduct != null ? (int?)movement.SaleProduct.SaleId : null)
+                    ?? (movement.ProductHold != null ? movement.ProductHold.SaleId : null),
+                SaleExchangeId = movement.ExchangeReturnItem != null ? movement.ExchangeReturnItem.SaleExchangeId
+                    : movement.ExchangeOutboundItem != null ? movement.ExchangeOutboundItem.SaleExchangeId : null,
+                SaleReturnId = movement.SaleReturnItem != null ? movement.SaleReturnItem.SaleReturnId : null,
+                InventoryAdjustmentId = movement.InventoryAdjustmentItem != null
+                    ? movement.InventoryAdjustmentItem.InventoryAdjustmentId : null,
                 ProductHoldId = movement.ProductHoldId,
                 ProductInventoryIssueId = movement.ProductInventoryIssueId,
                 Comments = movement.Comments,
                 CreatedAt = movement.CreatedAt
             })
             .ToListAsync();
+
+        // Walk backwards from the current stock, undoing each movement after recording its balance.
+        const int availableBucket = (int)InventoryStockBucketOption.Available;
+        var availableByVariant = new Dictionary<int, int>();
+        foreach (var movement in movements)
+        {
+            var available = availableByVariant.GetValueOrDefault(movement.ProductVariantId, movement.AvailableQuantityAfter);
+            movement.AvailableQuantityAfter = available;
+            availableByVariant[movement.ProductVariantId] = available
+                + (movement.FromStockBucketId == availableBucket ? movement.Quantity : 0)
+                - (movement.ToStockBucketId == availableBucket ? movement.Quantity : 0);
+        }
+
+        return movements;
     }
 
     private static IQueryable<Product> ApplyProductFilters(IQueryable<Product> query, ProductQueryDTO filters)

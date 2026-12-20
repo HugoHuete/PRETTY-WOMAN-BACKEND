@@ -362,6 +362,25 @@ Las acciones de imágenes e historial están disponibles para Admin y Vendedor d
 | Eliminar imagen | `DELETE /api/v1/products/{productId}/images/{imageId}` | Devuelve `204`. Pedir confirmación. |
 | Historial del producto | `GET /api/v1/products/{productId}/inventory-movements` | Devuelve movimientos de todas las variantes del producto. |
 | Historial de variante | `GET /api/v1/products/{productId}/variants/{productVariantId}/inventory-movements` | Devuelve movimientos de una variante. |
+
+El modal usa `GET /api/v1/products/42/inventory-movements?includeVariants=true`. La respuesta incluye el mismo historial y una proyección de todas las presentaciones y tallas, incluso cuando no tienen stock ni movimientos.
+
+```json
+{
+  "movements": [],
+  "presentations": [{
+    "id": 7,
+    "name": "Coral",
+    "sizes": [{ "id": 70, "sizeId": 3, "sizeName": "M" }]
+  }]
+}
+```
+
+En `sizes`, `id` es el ID de variante que coincide con `productVariantId` del movimiento. Sin `includeVariants=true`, las rutas de historial siguen devolviendo el arreglo de movimientos.
+
+Ambos historiales incluyen `availableQuantityAfter`, las unidades que quedaban en Disponible para la variante de esa fila. La API reconstruye el saldo hacia atrás desde la disponibilidad vigente, siguiendo el orden inverso de los movimientos. Por ejemplo, una venta de una unidad puede devolver `{ "productVariantId": 42, "quantity": 1, "availableQuantityAfter": 3 }`. Los filtros de presentación y talla del panel no cambian ese saldo.
+
+Los movimientos pueden incluir referencias de origen en `orderId`, `saleId`, `saleExchangeId`, `saleReturnId`, `productInventoryIssueId` e `inventoryAdjustmentId`. Las referencias ausentes son `null`. Por ejemplo, `{ "saleId": 13934, "saleProductId": 28520, "saleReturnId": 41 }` permite abrir la devolución en la venta original. El acceso a cada pantalla conserva sus permisos.
 | Actualizar precio de variante | `PATCH /api/v1/products/{productId}/variants/{productVariantId}/price` | Recibe `{ "salePrice": 750 }`; `salePrice` debe ser mayor que cero. Actualiza solo el precio actual de la variante y devuelve `204 No Content`. Las ventas existentes conservan sus precios históricos. |
 | Actualizar precio del producto | `PATCH /api/v1/products/{productId}/price` | Recibe `{ "salePrice": 750 }`; actualiza el precio de todas las variantes del producto y devuelve `204 No Content`. |
 | Actualizar precio de presentación | `PATCH /api/v1/products/{productId}/presentations/{productPresentationId}/price` | Recibe `{ "salePrice": 750 }`; actualiza el precio de las variantes de esa presentación y devuelve `204 No Content`. |
