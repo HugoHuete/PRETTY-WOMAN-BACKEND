@@ -15,6 +15,15 @@ public class ProductsController(IProductService productService, IProductImageSer
     private readonly IProductService _productService = productService;
     private readonly IProductImageService _productImageService = productImageService;
 
+    [HttpPatch("{productId:int}/catalog-publication")]
+    [Authorize(Policy = AppPolicies.RequireAdminRole)]
+    public async Task<IActionResult> UpdateCatalogPublication(int productId, UpdateCatalogPublicationDTO request,
+        CancellationToken cancellationToken)
+    {
+        await _productService.UpdateCatalogPublicationAsync(productId, request.IsPublishedInCatalog, cancellationToken);
+        return NoContent();
+    }
+
     [HttpGet]
     public async Task<ActionResult<PaginatedResult<ProductDTO>>> GetAll([FromQuery] ProductQueryDTO query)
     {

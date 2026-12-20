@@ -17,6 +17,24 @@ public class OrderService(IApplicationDbContext context, IMapper mapper, IMediaU
     private readonly IApplicationDbContext _context = context;
     private readonly IMapper _mapper = mapper;
 
+    public async Task UpdateCatalogPublicationAsync(int orderId, bool isPublishedInCatalog, CancellationToken cancellationToken)
+    {
+        if (!await _context.Orders.AnyAsync(order => order.Id == orderId, cancellationToken))
+            throw new AppNotFoundException($"La orden con id '{orderId}' no existe.");
+
+        var productIds = _context.ProductVariants
+            .Where(variant => variant.OrderId == orderId)
+            .Select(variant => variant.ProductId);
+        var products = await _context.Products.Where(product => productIds.Contains(product.Id)
+                && product.IsPublishedInCatalog != isPublishedInCatalog)
+            .ToListAsync(cancellationToken);
+
+        foreach (var product in products)
+            product.IsPublishedInCatalog = isPublishedInCatalog;
+
+        await _context.SaveChangesAsync(cancellationToken);
+    }
+
     public async Task<IEnumerable<OrderStatusDTO>> GetStatusesAsync()
     {
         return await _context.OrderStatuses

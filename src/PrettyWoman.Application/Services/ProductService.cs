@@ -13,6 +13,15 @@ public class ProductService(IApplicationDbContext context, IMediaUrlResolver med
 {
     private readonly IApplicationDbContext _context = context;
 
+    public async Task UpdateCatalogPublicationAsync(int productId, bool isPublishedInCatalog, CancellationToken cancellationToken)
+    {
+        var product = await _context.Products.SingleOrDefaultAsync(item => item.Id == productId, cancellationToken)
+            ?? throw new AppNotFoundException($"El producto con id '{productId}' no existe.");
+
+        product.IsPublishedInCatalog = isPublishedInCatalog;
+        await _context.SaveChangesAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<ProductInventorySnapshotDTO>> GetInventorySnapshotAsync(CancellationToken cancellationToken)
     {
         var now = DateTime.UtcNow;
@@ -74,6 +83,7 @@ public class ProductService(IApplicationDbContext context, IMediaUrlResolver med
                 Code = product.Code,
                 Name = product.Name,
                 SubcategoryId = product.SubcategoryId,
+                IsPublishedInCatalog = product.IsPublishedInCatalog,
                 SubcategoryName = product.Subcategory != null ? product.Subcategory.Name : null,
                 CategoryId = product.Subcategory != null ? product.Subcategory.CategoryId : null,
                 CategoryName = product.Subcategory != null && product.Subcategory.Category != null
@@ -538,6 +548,7 @@ public class ProductService(IApplicationDbContext context, IMediaUrlResolver med
             SupplierProductCode = product.SupplierProductCode,
             Code = product.Code,
             Name = product.Name,
+            IsPublishedInCatalog = product.IsPublishedInCatalog,
             SubcategoryId = product.SubcategoryId,
             SubcategoryName = product.Subcategory?.Name,
             CategoryId = product.Subcategory?.CategoryId,
@@ -572,6 +583,7 @@ public class ProductService(IApplicationDbContext context, IMediaUrlResolver med
             SupplierProductCode = product.SupplierProductCode,
             Code = product.Code,
             Name = product.Name,
+            IsPublishedInCatalog = product.IsPublishedInCatalog,
             SubcategoryId = product.SubcategoryId,
             SubcategoryName = product.SubcategoryName,
             CategoryId = product.CategoryId,
@@ -854,6 +866,7 @@ public class ProductService(IApplicationDbContext context, IMediaUrlResolver med
 
     private sealed class ProductListProjection
     {
+        public bool IsPublishedInCatalog { get; init; }
         public int Id { get; init; }
         public required string SupplierProductCode { get; init; }
         public int Code { get; init; }

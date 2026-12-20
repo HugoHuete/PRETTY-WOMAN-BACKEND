@@ -934,6 +934,15 @@ El catálogo se publica como un sitio estático separado. Su API usa rutas anón
 - Si el Worker sirve las vistas previas bajo el dominio del catálogo, los encabezados autenticados de IP forman parte del contrato entre el Worker y la API. [Configuración del proxy de vistas previas](deployment/railway.md#vistas-previas-detrás-de-cloudflare-workers)
 
 
+### Publicación de productos
+
+Solo Admin puede publicar o retirar productos del catálogo público.
+
+- `PATCH /api/v1/products/120/catalog-publication` actualiza la ficha completa, incluidas todas sus presentaciones.
+- `PATCH /api/v1/orders/287/catalog-publication` aplica el mismo estado a cada producto que tenga alguna variante en la orden de compra. Si un producto también pertenece a otra orden, su estado de publicación sigue siendo global.
+
+Ambas rutas requieren un cuerpo JSON como `{"isPublishedInCatalog":true}` para publicar o `{"isPublishedInCatalog":false}` para retirar. Responden HTTP 204 sin cuerpo, HTTP 400 si falta el campo y HTTP 404 si la ficha u orden no existe. Las consultas administrativas de productos incluyen el campo `isPublishedInCatalog`. El listado público sigue requiriendo variantes con stock disponible.
+
 ### Nueva colección
 
 #### Consultar el catálogo público

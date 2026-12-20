@@ -671,6 +671,24 @@ public class ProductServiceTests
     }
 
     [Fact]
+    public async Task UpdateCatalogPublicationAsync_CanPublishAndWithdrawAnIndividualProduct()
+    {
+        await using var context = CreateContext();
+        await SeedProductsAsync(context);
+        var service = CreateService(context);
+
+        await service.UpdateCatalogPublicationAsync(1, true, default);
+
+        Assert.True((await service.GetByIdAsync(1)).IsPublishedInCatalog);
+        Assert.False((await service.GetByIdAsync(2)).IsPublishedInCatalog);
+
+        await service.UpdateCatalogPublicationAsync(1, false, default);
+
+        Assert.False((await service.GetByIdAsync(1)).IsPublishedInCatalog);
+        await Assert.ThrowsAsync<AppNotFoundException>(() => service.UpdateCatalogPublicationAsync(999, false, default));
+    }
+
+    [Fact]
     public async Task GetInventoryMovementsAsync_ReturnsMovementsForAllProductVariants()
     {
         await using var context = CreateContext();

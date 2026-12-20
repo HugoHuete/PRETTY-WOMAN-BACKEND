@@ -20,6 +20,26 @@ public class OrderServiceTests
     }, NullLoggerFactory.Instance).CreateMapper();
 
 
+    [Fact]
+    public async Task UpdateCatalogPublicationAsync_ChangesOnlyProductsInTheRequestedOrder()
+    {
+        await using var context = CreateContext();
+        await SeedCatalogAsync(context);
+        var service = CreateService(context);
+        var orderId = await service.CreateAsync(CreateOrderRequest("SKU-PUBLISH", "Prenda de la orden"));
+        await service.CreateAsync(CreateOrderRequest("SKU-OTHER", "Otra prenda"));
+
+        await service.UpdateCatalogPublicationAsync(orderId, true, default);
+
+        var published = await context.Products.AsNoTracking().Where(product => product.IsPublishedInCatalog).ToListAsync();
+        Assert.Equal("SKU-PUBLISH", Assert.Single(published).SupplierProductCode);
+
+        await service.UpdateCatalogPublicationAsync(orderId, false, default);
+
+        Assert.False(await context.Products.AnyAsync(product => product.IsPublishedInCatalog));
+        await Assert.ThrowsAsync<AppNotFoundException>(() => service.UpdateCatalogPublicationAsync(999, false, default));
+    }
+
     [Theory]
     [InlineData(false, false, 201, 200)]
     [InlineData(true, false, 201, 200)]

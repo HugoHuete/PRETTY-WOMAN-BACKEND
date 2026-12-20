@@ -5,6 +5,7 @@ namespace PrettyWoman.Application.Interfaces;
 
 public interface IProductService
 {
+    Task UpdateCatalogPublicationAsync(int productId, bool isPublishedInCatalog, CancellationToken cancellationToken);
     Task<PaginatedResult<ProductDTO>> GetAllAsync(ProductQueryDTO query);
     Task<IReadOnlyList<ProductInventorySnapshotDTO>> GetInventorySnapshotAsync(CancellationToken cancellationToken);
     Task<byte[]> ExportAsync(ProductQueryDTO query);

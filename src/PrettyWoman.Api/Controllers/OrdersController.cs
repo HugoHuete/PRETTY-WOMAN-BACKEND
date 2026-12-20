@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using PrettyWoman.Application.Common.Models;
 using PrettyWoman.Application.Common.Security;
 using PrettyWoman.Application.DTOs.Orders;
+using PrettyWoman.Application.DTOs.Products;
 using PrettyWoman.Application.Interfaces;
 
 namespace PrettyWoman.Api.Controllers;
@@ -13,6 +14,14 @@ namespace PrettyWoman.Api.Controllers;
 public class OrdersController(IOrderService orderService) : ControllerBase
 {
     private readonly IOrderService _orderService = orderService;
+
+    [HttpPatch("{orderId:int}/catalog-publication")]
+    public async Task<IActionResult> UpdateCatalogPublication(int orderId, UpdateCatalogPublicationDTO request,
+        CancellationToken cancellationToken)
+    {
+        await _orderService.UpdateCatalogPublicationAsync(orderId, request.IsPublishedInCatalog, cancellationToken);
+        return NoContent();
+    }
 
     [HttpGet]
     public async Task<ActionResult<PaginatedResult<OrderSummaryDTO>>> GetAll([FromQuery] OrderQueryDTO query)
