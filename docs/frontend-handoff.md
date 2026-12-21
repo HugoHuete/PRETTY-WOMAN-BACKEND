@@ -927,12 +927,44 @@ El catálogo se publica como un sitio estático separado. Su API usa rutas anón
 - Para seleccionar varias opciones, repetir `categoryIds`, `subcategoryIds` o `sizeIds` por cada valor. Ejemplo `GET /api/v1/catalog/products?categoryIds=2&categoryIds=3&subcategoryIds=5&subcategoryIds=8&sizeIds=1&sizeIds=4`. El catálogo acepta cualquiera de los valores de cada grupo y exige coincidencia en todos los grupos activos. Las claves individuales `categoryId`, `subcategoryId` y `sizeId` siguen disponibles. Si se envían ambas formas para un grupo, tiene prioridad la clave plural.
 - Con `matchAnyCategory=true`, el catálogo admite una categoría completa junto con subcategorías de otras categorías. Por ejemplo, `GET /api/v1/catalog/products?categoryIds=2&subcategoryIds=8&matchAnyCategory=true`. Talla y descuento se aplican a todas las coincidencias.
 - Los elementos de `colors` del listado público incluyen `hexCode` cuando la presentación tiene un color asignado. En Inventario, `GET /api/v1/products/colors` lista los colores disponibles y `PATCH /api/v1/products/{productId}/presentations/{presentationId}/color` asigna uno con `{"colorId":1}`. La propiedad `colorId` es obligatoria. Enviar `{"colorId":null}` quita la asignación.
+
 - `GET /api/v1/catalog/products/{id}` devuelve las fotos generales y las de presentaciones con stock. Las variantes incluyen `maxQuantity`, incluso cuando es cero, para verificar el carrito. Una prenda existente sin stock devuelve `soldOut: true`.
 - `POST /api/v1/catalog/selections` recibe el encabezado `Idempotency-Key` con un UUID y un cuerpo como `{"items":[{"variantId":123,"quantity":2}]}`. Devuelve `id` y `expiresAt`. Si la cantidad solicitada supera la disponibilidad, responde 409 con `unavailable` e indica las unidades disponibles por variante. Para una selección nueva, las variantes de productos sin publicar se reportan con cero unidades disponibles. Con `?revalidateExisting=true`, una clave existente solo devuelve su enlace si todas las variantes conservan la disponibilidad solicitada y el precio del enlace. Un cambio de precio devuelve 409 con `keyConflict`. Una selección vencida devuelve el mismo conflicto mientras su fila exista. Al borrarla en la limpieza semanal, su clave de idempotencia queda libre. Un reintento con esa clave se procesa como una solicitud nueva y puede generar otro ID si las prendas siguen disponibles. La consulta no reserva inventario.
 - `GET /api/v1/catalog/selections/{id}` devuelve las líneas originales y los datos vigentes de precio y disponibilidad. El enlace tiene una vigencia de 30 días. Una selección vencida responde HTTP 410 mientras su fila exista. Después de la limpieza semanal, el mismo ID responde HTTP 404, igual que un ID desconocido. El catálogo público ya presenta un mensaje para ambas respuestas.
 - `/compartir/prendas/{id}` y `/compartir/selecciones/{id}` entregan metadatos Open Graph y continúan al catálogo. `Catalog__Origin` define el destino y el origen CORS de producción.
 - Si el Worker sirve las vistas previas bajo el dominio del catálogo, los encabezados autenticados de IP forman parte del contrato entre el Worker y la API. [Configuración del proxy de vistas previas](deployment/railway.md#vistas-previas-detrás-de-cloudflare-workers)
 
+
+### Filtrar productos por color
+
+El listado administrativo y la descarga de Excel aceptan `colorIds` repetido. Los IDs vienen de `GET /api/v1/products/colors`.
+
+```http
+GET /api/v1/products?page=1&pageSize=40&colorIds=1&colorIds=7&sizeId=3&availability=1
+GET /api/v1/products/export?colorIds=1&colorIds=7&sizeId=3&availability=1
+```
+
+El listado conserva la respuesta `200 OK` con `items`, `page`, `pageSize` y `totalCount`. Por ejemplo, si solo coincide un producto, devuelve `totalCount: 1` y en `items[0].presentations` aparecen solo sus presentaciones con `colorId: 1` o `colorId: 7` que cumplen talla y disponibilidad en la misma variante. El Excel aplica la misma selección de colores y devuelve un archivo XLSX. Omitir `colorIds` incluye las presentaciones sin color asignado.
+
+### Crear o editar un color compartido
+
+`GET /api/v1/products/colors` devuelve un arreglo ordenado por nombre, por ejemplo `[{"id":1,"name":"Marfil","hexCode":"#FFFFF0"}]`.
+
+`PUT /api/v1/products/colors/1` requiere el rol Admin. Envía ambos campos, incluso al modificar solo uno.
+
+```json
+{"name":"Marfil cálido","hexCode":"#FFF8E7"}
+```
+
+`POST /api/v1/products/colors` también requiere Admin y recibe el mismo cuerpo. Crea un color disponible para asignar a una presentación.
+
+La respuesta devuelve el color guardado con un ID generado al crear. La creación responde `201 Created` y la edición `200 OK`.
+
+```json
+{"id":1,"name":"Marfil cálido","hexCode":"#FFF8E7"}
+```
+
+La API recorta los espacios exteriores y convierte el hexadecimal a mayúsculas. Devuelve `400` si el nombre está vacío, supera 50 caracteres o coincide con otro nombre, o si el hexadecimal no tiene el formato `#RRGGBB`. Devuelve `404` si el color no existe y `403` si el usuario autenticado carece de permiso. Las presentaciones conservan su asignación y usan el hexadecimal actualizado. El nombre de cada presentación se administra por separado.
 
 ### Publicación de productos
 

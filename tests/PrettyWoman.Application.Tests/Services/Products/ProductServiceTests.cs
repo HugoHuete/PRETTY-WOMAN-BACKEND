@@ -15,6 +15,94 @@ namespace PrettyWoman.Application.Tests.Services.Products;
 public class ProductServiceTests
 {
     [Fact]
+    public async Task GetAllAsync_MatchesAnySelectedColorAndRequiresSizeOnTheSamePresentation()
+    {
+        await using var context = CreateContext();
+        await SeedProductsAsync(context);
+        var pants = await context.Products.Include(product => product.ProductPresentations)
+            .SingleAsync(product => product.Id == 1);
+        var blackColor = new Color { Id = 1, Name = "Negro", HexCode = "#000000" };
+        var beigeColor = new Color { Id = 2, Name = "Beige", HexCode = "#D8C4A7" };
+        var ivoryColor = new Color { Id = 3, Name = "Marfil", HexCode = "#FFFFF0" };
+        context.Colors.AddRange(blackColor, beigeColor, ivoryColor);
+        pants.ProductPresentations.Single().Color = blackColor;
+        var beige = new ProductPresentation
+        {
+            Name = "Beige",
+            NormalizedName = "BEIGE",
+            Color = beigeColor,
+            ProductVariants = [new ProductVariant { ProductId = pants.Id, SizeId = 2, AvailableQuantity = 1 }]
+        };
+        beige.ProductId = pants.Id;
+        context.ProductPresentations.Add(beige);
+        (await context.ProductPresentations.SingleAsync(item => item.ProductId == 2)).Color = ivoryColor;
+        await context.SaveChangesAsync();
+        var service = CreateService(context);
+
+        var matches = await service.GetAllAsync(new ProductQueryDTO { ColorIds = [1, 3], SizeId = 1 });
+        Assert.Equal(2, matches.TotalCount);
+        Assert.Equal(new int?[] { 1, 3 }, matches.Items.Select(item => Assert.Single(item.Presentations).ColorId));
+
+        var mismatched = await service.GetAllAsync(new ProductQueryDTO
+        {
+            ColorIds = [1, 3], SizeId = 2, Availability = ProductAvailabilityFilter.Available
+        });
+        Assert.Equal(0, mismatched.TotalCount);
+
+        var bytes = await service.ExportAsync(new ProductQueryDTO { ProductIds = [1], ColorIds = [1] });
+        using var workbook = new XLWorkbook(new MemoryStream(bytes));
+        Assert.Equal(3, workbook.Worksheet("Productos").RowsUsed().Count());
+    }
+
+    [Fact]
+    public async Task CreateColorAsync_AddsAnAssignableColorAndRejectsDuplicateNames()
+    {
+        await using var context = CreateContext();
+        var service = CreateService(context);
+
+        var created = await service.CreateColorAsync(new(" Marfil ", " #fffff0 "), CancellationToken.None);
+
+        Assert.True(created.Id > 0);
+        Assert.Equal("Marfil", created.Name);
+        Assert.Equal("#FFFFF0", created.HexCode);
+        Assert.Equal(created, Assert.Single(await service.GetColorsAsync(CancellationToken.None)));
+        await Assert.ThrowsAsync<AppBadRequestException>(() =>
+            service.CreateColorAsync(new("Marfil", "#FFF8E7"), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task UpdateColorAsync_SavesNormalizedValuesUnderTheSameId()
+    {
+        await using var context = CreateContext();
+        context.Colors.Add(new Color { Id = 1, Name = "Marfil", HexCode = "#FFFFF0" });
+        await context.SaveChangesAsync();
+
+        var result = await CreateService(context).UpdateColorAsync(1,
+            new(" Marfil cálido ", " #fff8e7 "), CancellationToken.None);
+
+        Assert.Equal(new ProductColorDTO(1, "Marfil cálido", "#FFF8E7"), result);
+        var saved = await context.Colors.AsNoTracking().SingleAsync();
+        Assert.Equal(result.Name, saved.Name);
+        Assert.Equal(result.HexCode, saved.HexCode);
+    }
+
+    [Theory]
+    [InlineData("Otro", "#FFF8E7")]
+    [InlineData("Marfil", "#GGG888")]
+    [InlineData(" ", "#FFF8E7")]
+    public async Task UpdateColorAsync_RejectsInvalidValues(string name, string hexCode)
+    {
+        await using var context = CreateContext();
+        context.Colors.AddRange(
+            new Color { Id = 1, Name = "Marfil", HexCode = "#FFFFF0" },
+            new Color { Id = 2, Name = "Otro", HexCode = "#000000" });
+        await context.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<AppBadRequestException>(() => CreateService(context)
+            .UpdateColorAsync(1, new(name, hexCode), CancellationToken.None));
+    }
+
+    [Fact]
     public async Task PublicCatalog_ListsOnlyAvailableVariantsAndKeepsSoldOutDetail()
     {
         await using var context = CreateContext();

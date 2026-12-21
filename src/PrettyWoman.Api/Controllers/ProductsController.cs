@@ -39,6 +39,18 @@ public class ProductsController(IProductService productService, IProductImageSer
     public async Task<ActionResult<IReadOnlyList<ProductColorDTO>>> GetColors(CancellationToken cancellationToken) =>
         Ok(await _productService.GetColorsAsync(cancellationToken));
 
+    [HttpPost("colors")]
+    [Authorize(Policy = AppPolicies.RequireAdminRole)]
+    public async Task<ActionResult<ProductColorDTO>> CreateColor(SaveProductColorDTO request,
+        CancellationToken cancellationToken) =>
+        StatusCode(StatusCodes.Status201Created, await _productService.CreateColorAsync(request, cancellationToken));
+
+    [HttpPut("colors/{colorId:int}")]
+    [Authorize(Policy = AppPolicies.RequireAdminRole)]
+    public async Task<ActionResult<ProductColorDTO>> UpdateColor(int colorId, SaveProductColorDTO request,
+        CancellationToken cancellationToken) =>
+        Ok(await _productService.UpdateColorAsync(colorId, request, cancellationToken));
+
     [HttpPatch("{productId:int}/presentations/{presentationId:int}/color")]
     public async Task<IActionResult> UpdatePresentationColor(int productId, int presentationId,
         UpdatePresentationColorDTO request, CancellationToken cancellationToken)

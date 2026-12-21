@@ -12,6 +12,8 @@ public interface IProductService
     Task<ProductDTO> GetByIdAsync(int id);
     Task UpdatePriceAsync(int productId, int productVariantId, UpdateProductPriceDTO request);
     Task UpdatePriceForProductAsync(int productId, UpdateProductPriceDTO request);
+    Task<ProductColorDTO> CreateColorAsync(SaveProductColorDTO request, CancellationToken cancellationToken);
+    Task<ProductColorDTO> UpdateColorAsync(int colorId, SaveProductColorDTO request, CancellationToken cancellationToken);
     Task<IReadOnlyList<ProductColorDTO>> GetColorsAsync(CancellationToken cancellationToken);
     Task UpdatePresentationColorAsync(int productId, int presentationId, int? colorId, CancellationToken cancellationToken);
     Task UpdatePriceForPresentationAsync(int productId, int productPresentationId, UpdateProductPriceDTO request);

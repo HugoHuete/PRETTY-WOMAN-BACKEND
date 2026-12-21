@@ -116,6 +116,8 @@ public class ProductService(IApplicationDbContext context, IMediaUrlResolver med
                     })
                     .ToList(),
                 Presentations = product.ProductPresentations
+                    .Where(presentation => query.ColorIds.Count == 0 ||
+                        (presentation.ColorId.HasValue && query.ColorIds.Contains(presentation.ColorId.Value)))
                     .Select(presentation => new ProductListPresentationProjection
                     {
                         Id = presentation.Id,
@@ -238,6 +240,8 @@ public class ProductService(IApplicationDbContext context, IMediaUrlResolver med
         foreach (var product in products)
         {
             foreach (var productVariant in product.ProductPresentations
+                .Where(presentation => query.ColorIds.Count == 0 ||
+                    (presentation.ColorId.HasValue && query.ColorIds.Contains(presentation.ColorId.Value)))
                 .SelectMany(presentation => presentation.ProductVariants)
                 .Where(productVariant => MatchesVariantFilters(productVariant, query))
                 .OrderBy(productVariant => productVariant.Size?.DisplayOrder ?? 0)
@@ -341,6 +345,60 @@ public class ProductService(IApplicationDbContext context, IMediaUrlResolver med
         await _context.Colors.AsNoTracking().OrderBy(color => color.Name)
             .Select(color => new ProductColorDTO(color.Id, color.Name, color.HexCode))
             .ToListAsync(cancellationToken);
+
+    public Task<ProductColorDTO> CreateColorAsync(SaveProductColorDTO request, CancellationToken cancellationToken) =>
+        SaveColorAsync(null, request, cancellationToken);
+
+    public Task<ProductColorDTO> UpdateColorAsync(int colorId, SaveProductColorDTO request,
+        CancellationToken cancellationToken) => SaveColorAsync(colorId, request, cancellationToken);
+
+    private async Task<ProductColorDTO> SaveColorAsync(int? colorId, SaveProductColorDTO request,
+        CancellationToken cancellationToken)
+    {
+        var name = request.Name?.Trim();
+        var hexCode = request.HexCode?.Trim().ToUpperInvariant();
+        if (string.IsNullOrEmpty(name) || name.Length > 50)
+        {
+            throw new AppBadRequestException("El nombre debe tener entre 1 y 50 caracteres.");
+        }
+
+        if (hexCode is not { Length: 7 } || hexCode[0] != '#' || !hexCode.Skip(1).All(Uri.IsHexDigit))
+        {
+            throw new AppBadRequestException("El hexadecimal debe tener el formato #RRGGBB.");
+        }
+
+        var color = colorId is int id
+            ? await _context.Colors.SingleOrDefaultAsync(item => item.Id == id, cancellationToken)
+                ?? throw new AppNotFoundException($"El color con id '{id}' no existe.")
+            : new Color { Name = name, HexCode = hexCode };
+
+        if (await _context.Colors.AnyAsync(item => (colorId == null || item.Id != colorId) && item.Name == name,
+                cancellationToken))
+        {
+            throw new AppBadRequestException("Ya existe un color con ese nombre.");
+        }
+
+        color.Name = name;
+        color.HexCode = hexCode;
+        if (colorId is null)
+        {
+            _context.Colors.Add(color);
+        }
+
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception) when (
+            exception.InnerException is { } cause &&
+            cause.GetType().Name == "PostgresException" &&
+            cause.Message.Contains("ix_colors_name", StringComparison.Ordinal))
+        {
+            throw new AppBadRequestException("Ya existe un color con ese nombre.");
+        }
+
+        return new ProductColorDTO(color.Id, color.Name, color.HexCode);
+    }
 
     public async Task UpdatePresentationColorAsync(int productId, int presentationId, int? colorId,
         CancellationToken cancellationToken)
@@ -526,10 +584,15 @@ public class ProductService(IApplicationDbContext context, IMediaUrlResolver med
             query = query.Where(product => product.SubcategoryId == filters.SubcategoryId.Value);
         }
 
-        if (filters.ProductVariantIds.Count > 0 || filters.SizeId.HasValue || filters.Availability.HasValue)
+        if (filters.ProductVariantIds.Count > 0 || filters.SizeId.HasValue || filters.Availability.HasValue ||
+            filters.ColorIds.Count > 0)
         {
             query = query.Where(product => product.ProductVariants.Any(productVariant =>
                 (filters.ProductVariantIds.Count == 0 || filters.ProductVariantIds.Contains(productVariant.Id)) &&
+                (filters.ColorIds.Count == 0 ||
+                    (productVariant.ProductPresentation != null &&
+                        productVariant.ProductPresentation.ColorId.HasValue &&
+                        filters.ColorIds.Contains(productVariant.ProductPresentation.ColorId.Value))) &&
                 (!filters.SizeId.HasValue || productVariant.SizeId == filters.SizeId.Value) &&
                 (!filters.Availability.HasValue ||
                     (filters.Availability.Value == ProductAvailabilityFilter.Available && productVariant.AvailableQuantity > 0) ||
