@@ -46,6 +46,7 @@ public class DeliveryAgencyReconciliationService(IApplicationDbContext context, 
         {
             SaleDeliveryId = item.Id,
             Code = item.Code,
+            DeliveryDate = item.DeliveryDate,
             CreatedAt = item.CreatedAt,
             DeliveryStatusId = item.DeliveryStatusId,
             DeliveryStatusName = item.DeliveryStatus?.Name,

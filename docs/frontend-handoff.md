@@ -541,6 +541,9 @@ Ejemplo de respuesta:
 | Editar prendas de una venta | `PUT /api/v1/sales/{id}/products` | Admin, Vendedor | Disponible para ventas pendientes, reservadas o listas para entrega. Antes del despacho, `selectionTargets` puede indicar el total activo deseado por variante (`productId`, `quantity`) para guardar prendas nuevas directamente en selección junto con la edición. Si se envía `selectionTargets`, enviar también la `selectionVersion` obtenida del detalle de venta. Una versión desactualizada devuelve `409` y requiere recargar el detalle. |
 | Corregir datos generales o cancelar venta | `PATCH /api/v1/sales/{id}`, `POST /api/v1/sales/{id}/cancel` | Admin | Mostrar estas acciones solo a Admin. |
 
+Para filtrar por **Fecha del envío**, cada registro de `GET /api/v1/deliveryagencyreconciliations/pending-deliveries?deliveryAgencyId=1` incluye `deliveryDate` en formato `YYYY-MM-DD`. Ejemplo parcial de un registro: `{"saleDeliveryId":7,"deliveryDate":"2026-12-18","createdAt":"2026-12-17T16:00:00Z"}`. En posventa, el filtro sigue usando el día de creación en Managua.
+
+
 Cada agencia expone `canCollectCashOnDelivery`, y la UI debe usar este valor en lugar de decidir por el nombre de la agencia:
 
 - Si es `true`, la agencia puede transportar una venta sin pago completo. El backend devuelve en `delivery.amountToCollect` la suma pendiente de productos y del envío; la UI debe mostrar ese valor como la instrucción de cobro. La agencia debe recaudar el saldo completo para entregar y conciliar el pedido. Si la clienta no paga todo, no se registra un cobro parcial y el envío se marca `Failed`.

@@ -4,6 +4,7 @@ public class PendingReconciliationDeliveryDTO
 {
     public int SaleDeliveryId { get; set; }
     public string Code { get; set; } = string.Empty;
+    public DateOnly DeliveryDate { get; set; }
     public DateTime CreatedAt { get; set; }
     public int DeliveryStatusId { get; set; }
     public string? DeliveryStatusName { get; set; }

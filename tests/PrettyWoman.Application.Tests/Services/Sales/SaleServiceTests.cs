@@ -3035,7 +3035,7 @@ public class SaleServiceTests
         context.SaleDeliveries.AddRange(
             new SaleDelivery
             {
-                Code = "DEL-PENDING-COMPLETE", SaleId = saleId, ClientId = 1, DeliveryAgencyId = 1,
+                Code = "DEL-PENDING-COMPLETE", DeliveryDate = new DateOnly(2026, 12, 18), SaleId = saleId, ClientId = 1, DeliveryAgencyId = 1,
                 DeliveryStatusId = (int)DeliveryStatusCode.Completed, MunicipalityId = 1, AmountToCollect = 550m,
                 ShippingChargedToClient = 50m, DeliveryAddress = "Managua", UserId = "test-user"
             },
@@ -3070,6 +3070,7 @@ public class SaleServiceTests
         Assert.Equal(2, agencyOnePending.Count);
         Assert.All(agencyOnePending, item => Assert.Equal(1, item.DeliveryAgencyId));
         var completedDelivery = Assert.Single(agencyOnePending, item => item.Code == "DEL-PENDING-COMPLETE");
+        Assert.Equal(new DateOnly(2026, 12, 18), completedDelivery.DeliveryDate);
         Assert.Equal("Agencia COD", completedDelivery.DeliveryAgencyName);
         Assert.Equal("Ana Perez", completedDelivery.ClientName);
         Assert.Equal(500m, completedDelivery.SaleTotal);
