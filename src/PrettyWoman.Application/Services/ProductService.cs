@@ -572,6 +572,11 @@ public class ProductService(IApplicationDbContext context, IMediaUrlResolver med
                     .Any(discount => discount.DiscountCampaignId == filters.DiscountCampaignId.Value)));
         }
 
+        if (filters.IsPublishedInCatalog is bool published)
+        {
+            query = query.Where(product => product.IsPublishedInCatalog == published);
+        }
+
         if (filters.CategoryId.HasValue)
         {
             query = query.Where(product =>

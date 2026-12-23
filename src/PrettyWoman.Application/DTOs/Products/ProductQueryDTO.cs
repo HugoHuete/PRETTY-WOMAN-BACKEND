@@ -10,6 +10,7 @@ public class ProductQueryDTO
     public List<int> ProductIds { get; set; } = [];
     public List<int> ProductVariantIds { get; set; } = [];
     public int? DiscountCampaignId { get; set; }
+    public bool? IsPublishedInCatalog { get; set; }
     public int? CategoryId { get; set; }
     public int? SubcategoryId { get; set; }
     public List<int> ColorIds { get; set; } = [];

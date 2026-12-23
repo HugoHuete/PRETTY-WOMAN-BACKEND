@@ -15,6 +15,28 @@ namespace PrettyWoman.Application.Tests.Services.Products;
 public class ProductServiceTests
 {
     [Fact]
+    public async Task GetAllAsync_FiltersByCatalogPublicationBeforePagination()
+    {
+        await using var context = CreateContext();
+        await SeedProductsAsync(context);
+        foreach (var product in await context.Products.ToListAsync())
+        {
+            product.IsPublishedInCatalog = product.Id == 2;
+        }
+
+        await context.SaveChangesAsync();
+        var service = CreateService(context);
+
+        var published = await service.GetAllAsync(new ProductQueryDTO { IsPublishedInCatalog = true, PageSize = 1 });
+        Assert.Equal(1, published.TotalCount);
+        Assert.Equal(2, Assert.Single(published.Items).Id);
+
+        var unpublished = await service.GetAllAsync(new ProductQueryDTO { IsPublishedInCatalog = false, PageSize = 1 });
+        Assert.Equal(2, unpublished.TotalCount);
+        Assert.False(Assert.Single(unpublished.Items).IsPublishedInCatalog);
+    }
+
+    [Fact]
     public async Task GetAllAsync_MatchesAnySelectedColorAndRequiresSizeOnTheSamePresentation()
     {
         await using var context = CreateContext();

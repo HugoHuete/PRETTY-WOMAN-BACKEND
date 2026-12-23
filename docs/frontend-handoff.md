@@ -971,6 +971,8 @@ La API recorta los espacios exteriores y convierte el hexadecimal a mayúsculas.
 
 ### Publicación de productos
 
+El listado administrativo y el Excel aceptan `isPublishedInCatalog=true` para productos publicados o `isPublishedInCatalog=false` para productos sin publicar. Por ejemplo, `GET /api/v1/products?page=1&isPublishedInCatalog=false` devuelve `200 OK` con el mismo listado paginado y todos los productos en `items` tienen `"isPublishedInCatalog":false`. Para aplicar el filtro al archivo XLSX, usar `GET /api/v1/products/export?isPublishedInCatalog=false`. Omitir el parámetro consulta ambos estados.
+
 Solo Admin puede publicar o retirar productos del catálogo público.
 
 - `PATCH /api/v1/products/120/catalog-publication` actualiza la ficha completa, incluidas todas sus presentaciones.
