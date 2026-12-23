@@ -285,26 +285,29 @@ public sealed class PublicCatalogService(IApplicationDbContext context, IMediaUr
     {
         var cheapest = variants.MinBy(variant => variant.FinalPrice)!;
         var presentations = product.ProductPresentations.ToDictionary(presentation => presentation.Id);
-        var colors = variants.DistinctBy(variant => variant.PresentationId)
-            .Select(variant =>
-            {
-                var color = presentations.GetValueOrDefault(variant.PresentationId)?.Color;
-                return new CatalogColorDTO(variant.PresentationId, variant.Presentation,
-                    images.FirstOrDefault(image => image.PresentationId == variant.PresentationId)?.Url,
-                    color?.HexCode);
-            })
-            .ToArray();
-        var cover = images.FirstOrDefault(image => colors.Any(color => color.Id == image.PresentationId))
-            ?? images.FirstOrDefault(image => image.PresentationId is null);
         var matchingSizeIds = variants.Select(variant => variant.SizeId).ToHashSet();
-        var sizes = product.ProductPresentations.SelectMany(presentation => presentation.ProductVariants)
+        var orderedSizes = product.ProductPresentations.SelectMany(presentation => presentation.ProductVariants)
             .Where(variant => matchingSizeIds.Contains(variant.SizeId))
             .Select(variant => variant.Size)
             .OfType<Size>()
             .DistinctBy(size => size.Id)
             .OrderBy(size => size.SizeGroupId).ThenBy(size => size.DisplayOrder)
             .ThenBy(size => size.Name).ThenBy(size => size.Id)
-            .Select(size => size.Name).Distinct().ToArray();
+            .ToArray();
+        var colors = variants.GroupBy(variant => variant.PresentationId)
+            .Select(group =>
+            {
+                var color = presentations.GetValueOrDefault(group.Key)?.Color;
+                var sizeIds = group.Select(variant => variant.SizeId).ToHashSet();
+                return new CatalogColorDTO(group.Key, group.First().Presentation,
+                    images.FirstOrDefault(image => image.PresentationId == group.Key)?.Url,
+                    color?.HexCode, orderedSizes.Where(size => sizeIds.Contains(size.Id))
+                        .Select(size => size.Name).Distinct().ToArray());
+            })
+            .ToArray();
+        var cover = images.FirstOrDefault(image => colors.Any(color => color.Id == image.PresentationId))
+            ?? images.FirstOrDefault(image => image.PresentationId is null);
+        var sizes = orderedSizes.Select(size => size.Name).Distinct().ToArray();
         return new(product.Id, product.Code, product.Name, cover?.Url,
             sizes, cheapest.OriginalPrice, cheapest.FinalPrice,
             variants.Any(variant => variant.FinalPrice != cheapest.FinalPrice), colors);

@@ -327,7 +327,10 @@ public class PublicCatalogServiceTests
         Assert.Equal(new[] { "M", "S" }, all.Sizes);
         Assert.Equal("S", Assert.Single(filtered.Sizes));
         Assert.Equal(new[] { "Azul", "Rosa" }, all.Colors.Select(color => color.Name));
+        Assert.Equal(new[] { "S" }, all.Colors.Single(option => option.Name == "Azul").Sizes);
+        Assert.Equal(new[] { "M" }, all.Colors.Single(option => option.Name == "Rosa").Sizes);
         Assert.Equal("Azul", Assert.Single(filtered.Colors).Name);
+        Assert.Equal(new[] { "S" }, Assert.Single(filtered.Colors).Sizes);
         Assert.Equal("#2C5DAA", Assert.Single(filtered.Colors).HexCode);
         Assert.Null(all.Colors.Single(option => option.Name == "Rosa").HexCode);
 
