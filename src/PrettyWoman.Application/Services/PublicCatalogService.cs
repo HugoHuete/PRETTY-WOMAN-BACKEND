@@ -35,6 +35,33 @@ public sealed class PublicCatalogService(IApplicationDbContext context, IMediaUr
         };
     }
 
+    public async Task<IReadOnlyList<CatalogProductDTO>> RecommendationsAsync(
+        int[] presentationIds, CancellationToken cancellationToken)
+    {
+        var products = await WithImages(WithVariants(context.Products.AsNoTracking()
+            .Where(product => product.IsPublishedInCatalog && product.ProductPresentations.Any(presentation =>
+                presentationIds.Contains(presentation.Id) &&
+                presentation.ProductVariants.Any(variant => variant.AvailableQuantity > 0)))))
+            .ToListAsync(cancellationToken);
+        var now = DateTime.UtcNow;
+        var items = new Dictionary<int, CatalogProductDTO>();
+        foreach (var product in products)
+        {
+            var images = ReadImages(product);
+            foreach (var presentation in product.ProductPresentations.Where(item => presentationIds.Contains(item.Id)))
+            {
+                var variants = presentation.ProductVariants.Where(variant => variant.AvailableQuantity > 0)
+                    .Select(variant => PriceVariant(product, presentation, variant, now)).ToArray();
+                if (variants.Length > 0)
+                {
+                    items.Add(presentation.Id, Summarize(product, variants, images));
+                }
+            }
+        }
+
+        return presentationIds.Where(items.ContainsKey).Select(id => items[id]).ToArray();
+    }
+
     public async Task<IReadOnlyList<CollectionPresentationDTO>> CollectionPresentationsAsync(
         string? search, CancellationToken cancellationToken)
     {

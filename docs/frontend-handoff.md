@@ -1040,3 +1040,15 @@ La API devuelve HTTP 400 con `ProblemDetails` si hay IDs duplicados, IDs que no 
   "detail": "Selecciona hasta 60 presentaciones válidas y sin repetir."
 }
 ```
+
+### Recomendaciones de prendas
+
+El panel genera un enlace público como `/recomendaciones?presentaciones=18,27`. El catálogo consulta `GET /api/v1/catalog/recommendations?presentationIds=18&presentationIds=27` sin autenticación. Se aceptan entre 1 y 60 IDs positivos y únicos. Una selección inválida devuelve HTTP 400.
+
+La respuesta HTTP 200 es un arreglo ordenado según el enlace, con una tarjeta por presentación que sigue publicada y con existencias. Cada tarjeta usa el contrato del catálogo y contiene un único elemento en `colors`. Ejemplo con la presentación 27 agotada:
+
+```json
+[{"id":4,"code":7976,"name":"Conjunto","imageUrl":null,"sizes":["S","M"],"originalPrice":850,"finalPrice":850,"hasPriceRange":false,"colors":[{"id":18,"name":"Rosa","imageUrl":null,"hexCode":null,"sizes":["S","M"]}]}]
+```
+
+Los precios y las tallas se calculan al abrir el enlace. Si ninguna presentación sigue disponible, devuelve `[]`. El enlace contiene los IDs de las presentaciones y no necesita persistencia ni migración.

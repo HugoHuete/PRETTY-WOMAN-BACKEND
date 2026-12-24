@@ -16,6 +16,20 @@ public sealed class PublicCatalogController(PublicCatalogService catalog) : Cont
     public Task<IReadOnlyList<CatalogProductDTO>> NewCollection([FromQuery] CatalogQueryDTO query, CancellationToken cancellationToken) =>
         catalog.NewCollectionAsync(query, cancellationToken);
 
+    [HttpGet("recommendations")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<IReadOnlyList<CatalogProductDTO>>> Recommendations(
+        [FromQuery] int[] presentationIds, CancellationToken cancellationToken)
+    {
+        if (presentationIds.Length is < 1 or > 60 || presentationIds.Any(id => id <= 0) ||
+            presentationIds.Distinct().Count() != presentationIds.Length)
+        {
+            return BadRequest(new { message = "Selecciona entre 1 y 60 presentaciones distintas." });
+        }
+
+        return Ok(await catalog.RecommendationsAsync(presentationIds, cancellationToken));
+    }
+
     [HttpGet("products")]
     public Task<CatalogPageDTO> List([FromQuery] CatalogQueryDTO query, CancellationToken cancellationToken) =>
         catalog.ListAsync(query, cancellationToken);

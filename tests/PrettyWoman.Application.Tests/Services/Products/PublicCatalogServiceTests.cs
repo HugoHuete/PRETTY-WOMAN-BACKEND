@@ -60,6 +60,37 @@ public class PublicCatalogServiceTests
     }
 
     [Fact]
+    public async Task RecommendationsAsync_UsesRequestedOrderAndCurrentPublicStock()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        await using var context = new ApplicationDbContext(options);
+        var published = new Product { Code = 10, Name = "Vestido", SupplierProductCode = "PUBLISHED", IsPublishedInCatalog = true };
+        var hidden = new Product { Code = 11, Name = "Top", SupplierProductCode = "HIDDEN", IsPublishedInCatalog = false };
+        var size = new Size { Name = "M", SizeGroup = new SizeGroup { Name = "Ropa" } };
+        var first = new ProductPresentation { Product = published, Name = "Rojo" };
+        var second = new ProductPresentation { Product = published, Name = "Azul" };
+        var soldOut = new ProductPresentation { Product = published, Name = "Blanco" };
+        var excluded = new ProductPresentation { Product = published, Name = "Rosa" };
+        var unpublished = new ProductPresentation { Product = hidden, Name = "Verde" };
+        context.ProductVariants.AddRange(
+            new ProductVariant { Product = published, ProductPresentation = first, Size = size, AvailableQuantity = 1, SalePrice = 500m },
+            new ProductVariant { Product = published, ProductPresentation = second, Size = size, AvailableQuantity = 2, SalePrice = 600m },
+            new ProductVariant { Product = published, ProductPresentation = soldOut, Size = size, SalePrice = 600m },
+            new ProductVariant { Product = published, ProductPresentation = excluded, Size = size, AvailableQuantity = 1, SalePrice = 600m },
+            new ProductVariant { Product = hidden, ProductPresentation = unpublished, Size = size, AvailableQuantity = 1, SalePrice = 600m });
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var items = await new PublicCatalogService(context, new Resolver()).RecommendationsAsync(
+            [second.Id, soldOut.Id, unpublished.Id, first.Id], default);
+
+        Assert.Equal(new[] { second.Id, first.Id }, items.Select(item => Assert.Single(item.Colors).Id));
+        Assert.All(items, item => Assert.Equal("M", Assert.Single(item.Sizes)));
+        Assert.Equal(600m, items[0].FinalPrice);
+    }
+
+    [Fact]
     public async Task ListAsync_SkipsProductThatSellsOutWhileLoadingPriceSortedPage()
     {
         var options = new DbContextOptionsBuilder<ApplicationDbContext>()
