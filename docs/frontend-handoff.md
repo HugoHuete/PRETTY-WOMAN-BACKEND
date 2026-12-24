@@ -874,6 +874,28 @@ No existe todavía una ruta específica para cancelar una sola línea de venta. 
 - El bloque `financial` solo se devuelve a Admin e incluye ingresos, egresos y balance del período. El frontend de Vendedor no debe depender de ese campo.
 - Las listas `payments.byPaymentMethod` y `operations.deliveriesByStatus` pueden estar vacías; el frontend debe representarlas como cero, no como error.
 
+## Resumen por día o mes
+
+- `GET /api/v1/dashboard/period?date=2026-07-20&monthly=false` requiere JWT de Admin. Sin fecha usa el día actual en Nicaragua. Con `monthly=true` toma el mes calendario de la fecha solicitada.
+- `salesNio` y `salesByChannel` usan la fecha de venta y excluyen las ventas canceladas. `grossProfitNio` usa el cálculo del Excel, incluyendo los ajustes que corresponden al período.
+- `shipmentsByAgency` incluye envíos de venta por fecha de envío y envíos postventa por fecha de recogida o, si falta, de registro. Excluye envíos pendientes y cancelados.
+- `month` es nulo para el día. En el mes incluye el total y el desglose de gastos, los cambios por fecha de finalización, las devoluciones por fecha de recepción y los envíos del período con estado fallido.
+- El histórico se descarga desde `GET /api/v1/finances/monthly-summary/export?fromYear=2025&toYear=2026`.
+
+Ejemplo de respuesta diaria:
+
+```json
+{
+  "salesNio": 1250,
+  "grossProfitNio": 600,
+  "salesCount": 2,
+  "shipmentCount": 1,
+  "salesByChannel": [{ "name": "Tienda física", "count": 2, "amountNio": 1250 }],
+  "shipmentsByAgency": [{ "name": "Yaqui", "count": 1 }],
+  "month": null
+}
+```
+
 ## Contrato del resumen financiero mensual
 
 - `GET /api/v1/finances/monthly-summary` requiere JWT de Admin.

@@ -13,6 +13,14 @@ public class DashboardController(IDashboardService dashboardService) : Controlle
 {
     private readonly IDashboardService _dashboardService = dashboardService;
 
+    [HttpGet("period")]
+    [Authorize(Roles = AppRoles.Admin)]
+    public async Task<ActionResult<DashboardPeriodDTO>> GetPeriod(
+        [FromQuery] DateOnly? date, [FromQuery] bool monthly, CancellationToken cancellationToken)
+    {
+        return Ok(await _dashboardService.GetPeriodAsync(date, monthly, cancellationToken));
+    }
+
     /// <summary>
     /// Obtiene el resumen operativo del período. Si no se indican fechas, consulta el día actual en hora de Nicaragua.
     /// El bloque financiero se incluye únicamente para el rol Admin.

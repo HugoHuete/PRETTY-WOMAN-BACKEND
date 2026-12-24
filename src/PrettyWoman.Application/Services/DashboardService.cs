@@ -6,10 +6,85 @@ using PrettyWoman.Domain.Enums;
 
 namespace PrettyWoman.Application.Services;
 
-public class DashboardService(IApplicationDbContext context) : IDashboardService
+public class DashboardService(IApplicationDbContext context, IFinancialService financialService) : IDashboardService
 {
     private static readonly TimeZoneInfo NicaraguaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/Managua");
     private readonly IApplicationDbContext _context = context;
+
+    public async Task<DashboardPeriodDTO> GetPeriodAsync(DateOnly? date, bool monthly, CancellationToken cancellationToken)
+    {
+        var selected = date ?? DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, NicaraguaTimeZone));
+        var from = monthly ? new DateOnly(selected.Year, selected.Month, 1) : selected;
+        var to = monthly ? new DateOnly(selected.Year, selected.Month, DateTime.DaysInMonth(selected.Year, selected.Month)) : selected;
+        var (_, _, fromUtc, toUtc) = ResolvePeriod(new DashboardSummaryQueryDTO { FromDate = from, ToDate = to });
+
+        var sales = await _context.Sales.AsNoTracking()
+            .Where(sale => sale.SaleDate >= fromUtc && sale.SaleDate < toUtc &&
+                sale.SaleStatusId != (int)SaleStatusOption.Cancelled)
+            .GroupBy(sale => sale.SaleChannelId == (int)SaleChannelOption.InStoreSale
+                ? "Tienda física"
+                : sale.SaleChannel == null ? "Sin canal" : sale.SaleChannel.Name)
+            .Select(group => new { Name = group.Key, Count = group.Count(), Total = group.Sum(sale => sale.Total) })
+            .ToListAsync(cancellationToken);
+
+        var shipments = _context.SaleDeliveries.AsNoTracking()
+            .Where(delivery => delivery.DeliveryDate >= from && delivery.DeliveryDate <= to &&
+                delivery.DeliveryStatusId != (int)DeliveryStatusCode.Cancelled &&
+                delivery.DeliveryStatusId != (int)DeliveryStatusCode.Pending);
+        var byAgency = await shipments
+            .GroupBy(delivery => delivery.DeliveryAgency == null ? "Sin agencia" : delivery.DeliveryAgency.Name)
+            .Select(group => new
+            {
+                Name = group.Key,
+                Count = group.Count(),
+                Failed = group.Count(delivery => delivery.DeliveryStatusId == (int)DeliveryStatusCode.Failed)
+            })
+            .ToListAsync(cancellationToken);
+
+        var postSaleByAgency = await _context.PostSaleDeliveries.AsNoTracking()
+            .Where(delivery => (delivery.PickedUpAt ?? delivery.CreatedAt) >= fromUtc &&
+                (delivery.PickedUpAt ?? delivery.CreatedAt) < toUtc &&
+                delivery.StatusId != (int)PostSaleDeliveryStatusOption.Pending &&
+                delivery.StatusId != (int)PostSaleDeliveryStatusOption.Cancelled)
+            .GroupBy(delivery => delivery.DeliveryAgency == null ? "Sin agencia" : delivery.DeliveryAgency.Name)
+            .Select(group => new
+            {
+                Name = group.Key,
+                Count = group.Count(),
+                Failed = group.Count(delivery => delivery.StatusId == (int)PostSaleDeliveryStatusOption.Failed)
+            })
+            .ToListAsync(cancellationToken);
+        var shipmentTotals = byAgency.Concat(postSaleByAgency)
+            .GroupBy(agency => agency.Name)
+            .Select(group => new
+            {
+                Name = group.Key,
+                Count = group.Sum(agency => agency.Count),
+                Failed = group.Sum(agency => agency.Failed)
+            })
+            .OrderByDescending(agency => agency.Count).ThenBy(agency => agency.Name)
+            .ToList();
+
+        var finances = await financialService.GetDashboardPeriodFinancialAsync(fromUtc, toUtc, monthly, cancellationToken);
+        DashboardMonthDetailsDTO? month = null;
+        if (monthly)
+        {
+            var exchanges = await _context.SaleExchanges.CountAsync(exchange =>
+                exchange.StatusId == (int)SaleExchangeStatusOption.Completed &&
+                exchange.CompletedAt >= fromUtc && exchange.CompletedAt < toUtc, cancellationToken);
+            var returns = await _context.SaleReturns.CountAsync(item =>
+                item.StatusId != (int)SaleReturnStatusOption.Cancelled &&
+                item.ReceivedAt >= fromUtc && item.ReceivedAt < toUtc, cancellationToken);
+            month = new DashboardMonthDetailsDTO(finances.ExpensesNio, finances.ExpensesByCategory,
+                exchanges, returns, shipmentTotals.Sum(agency => agency.Failed));
+        }
+
+        return new DashboardPeriodDTO(sales.Sum(channel => channel.Total), finances.GrossProfitNio,
+            sales.Sum(channel => channel.Count), shipmentTotals.Sum(agency => agency.Count),
+            sales.OrderByDescending(channel => channel.Count).ThenBy(channel => channel.Name)
+                .Select(channel => new DashboardChannelSalesDTO(channel.Name, channel.Count, channel.Total)).ToList(),
+            shipmentTotals.Select(agency => new DashboardCountDTO(agency.Name, agency.Count)).ToList(), month);
+    }
 
     public async Task<DashboardSummaryDTO> GetSummaryAsync(
         DashboardSummaryQueryDTO query,

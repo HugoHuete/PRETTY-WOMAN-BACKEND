@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PrettyWoman.Application.Common.Extensions;
 using PrettyWoman.Application.Common.Models;
 using PrettyWoman.Application.DTOs.Finances;
+using PrettyWoman.Application.DTOs.Dashboard;
 using PrettyWoman.Application.Exceptions;
 using PrettyWoman.Application.Interfaces;
 using PrettyWoman.Domain.Entities;
@@ -141,6 +142,42 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
             ? TimeZoneInfo.ConvertTimeToUtc(new DateTime(effectiveToYear + 1, 1, 1), managuaTimeZone)
             : null;
 
+        return await GetPeriodTotalsAsync(startUtc, endUtcExclusive);
+    }
+
+    public async Task<DashboardPeriodFinancialDTO> GetDashboardPeriodFinancialAsync(
+        DateTime startUtc, DateTime endUtcExclusive, bool includeExpenses, CancellationToken cancellationToken)
+    {
+        var months = await GetPeriodTotalsAsync(startUtc, endUtcExclusive, cancellationToken, includeExpenses);
+        var totals = new MonthlyTotalsAccumulator();
+        foreach (var month in months.Values)
+            totals.Add(month);
+
+        var categories = new List<DashboardExpenseDTO>();
+        if (includeExpenses)
+        {
+            categories = months.Values.SelectMany(month => month.ExpensesByCategory)
+                .GroupBy(category => category.Name)
+                .Select(group => new DashboardExpenseDTO(group.Key, group.Sum(category => category.AmountNio)))
+                .ToList();
+
+            categories.AddRange(new DashboardExpenseDTO[]
+            {
+                new("Intereses de préstamos", totals.LoanInterestNio),
+                new("Incidencias de inventario", totals.LostInventoryIssuesNio),
+                new("Faltantes de compras", totals.PurchaseShortageLossNio),
+                new("Reembolsos de proveedor", totals.SupplierRefundsNio)
+            }.Where(category => category.AmountNio != 0));
+        }
+
+        return new DashboardPeriodFinancialDTO(totals.GrossProfitNio, totals.ExpensesNio,
+            categories.OrderByDescending(category => category.AmountNio).ThenBy(category => category.Name).ToList());
+    }
+
+    private async Task<Dictionary<(int Year, int Month), MonthlyTotalsAccumulator>> GetPeriodTotalsAsync(
+        DateTime? startUtc, DateTime? endUtcExclusive, CancellationToken cancellationToken = default,
+        bool includeExpenseCategories = false)
+    {
         await using var transaction = await _context.BeginTransactionAsync(IsolationLevel.RepeatableRead);
         var totalsByMonth = new Dictionary<(int Year, int Month), MonthlyTotalsAccumulator>();
 
@@ -169,7 +206,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
             })
             .GroupBy(item => new { item.LocalDate.Year, item.LocalDate.Month })
             .Select(group => new { group.Key.Year, group.Key.Month, Amount = group.Sum(item => item.Sale.Total) })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         foreach (var item in salesByMonth)
             GetAccumulator(item.Year, item.Month).SalesNio += item.Amount;
@@ -197,7 +234,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
                 IncomeTaxAmount = group.Sum(item => item.Payment.MovementDirectionId == (int)MovementDirectionOptions.In
                     ? -item.Payment.IncomeTaxAmount : item.Payment.IncomeTaxAmount)
             })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         foreach (var item in paymentFeesByMonth)
         {
@@ -224,7 +261,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
                 CommissionAmount = group.Sum(item => item.Tender.CommissionAmount),
                 IncomeTaxAmount = group.Sum(item => item.Tender.IncomeTaxAmount)
             })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         foreach (var item in exchangeSettlementFeesByMonth)
         {
@@ -244,7 +281,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
             })
             .GroupBy(item => new { item.LocalDate.Year, item.LocalDate.Month })
             .Select(group => new { group.Key.Year, group.Key.Month, Amount = group.Sum(item => item.Product.GrossProfit) })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         foreach (var item in saleProfitsByMonth)
             GetAccumulator(item.Year, item.Month).ProductSalesGrossProfitNio += item.Amount;
@@ -260,7 +297,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
             })
             .GroupBy(item => new { item.LocalDate.Year, item.LocalDate.Month })
             .Select(group => new { group.Key.Year, group.Key.Month, Amount = group.Sum(item => item.SaleReturn.ProductRefundTotal) })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         foreach (var item in refundsByMonth)
             GetAccumulator(item.Year, item.Month).ProductRefundsNio -= item.Amount;
@@ -281,7 +318,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
                 group.Key.Month,
                 Amount = group.Sum(item => item.Delivery.ShippingChargedToClient - item.Delivery.ShippingPaidToAgency)
             })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
         foreach (var item in deliveryShippingMarginsByMonth)
             GetAccumulator(item.Year, item.Month).SaleShippingReconciliationNio += item.Amount;
 
@@ -302,7 +339,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
                 group.Key.Month,
                 Amount = group.Sum(item => item.SaleReturn.ReturnShippingChargedToClient - item.SaleReturn.ReturnShippingPaidToAgency)
             })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
         foreach (var item in returnShippingMarginsByMonth)
             GetAccumulator(item.Year, item.Month).ReturnShippingReconciliationNio += item.Amount;
 
@@ -322,7 +359,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
                 group.Key.Month,
                 Amount = group.Sum(item => item.Delivery.ShippingChargedToClient - item.Delivery.ShippingPaidToAgency)
             })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
         foreach (var item in exchangeShippingMarginsByMonth)
             GetAccumulator(item.Year, item.Month).ExchangeShippingReconciliationNio += item.Amount;
 
@@ -342,7 +379,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
                 group.Key.Month,
                 Amount = group.Sum(item => item.SaleReturn.OriginalShippingRefund)
             })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
         foreach (var item in originalShippingRefundsByMonth)
             GetAccumulator(item.Year, item.Month).OriginalShippingRefundNio -= item.Amount;
 
@@ -362,7 +399,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
                 group.Key.Month,
                 Amount = group.Sum(item => (item.ReturnItem.OriginalUnitCost - item.ReturnItem.RecognizedUnitAmount) * item.ReturnItem.Quantity)
             })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         foreach (var item in receivedReturnAdjustmentsByMonth)
             GetAccumulator(item.Year, item.Month).ReceivedReturnAdjustmentNio += item.Amount;
@@ -383,7 +420,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
                 group.Key.Month,
                 Amount = group.Sum(item => item.Exchange.OutboundItemsTotal - item.Exchange.RecognizedReturnTotal)
             })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         foreach (var item in completedExchangesByMonth)
             GetAccumulator(item.Year, item.Month).ExchangeIncomeNio += item.Amount;
@@ -404,7 +441,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
                 group.Key.Month,
                 Amount = group.Sum(item => item.OutboundItem.LineTotal - item.OutboundItem.TotalCost)
             })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         foreach (var item in exchangeOutboundProfitsByMonth)
             GetAccumulator(item.Year, item.Month).ExchangeOutboundProfitNio += item.Amount;
@@ -427,7 +464,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
                     ? (item.ReturnItem.OriginalUnitCost - item.ReturnItem.RecognizedUnitAmount) * item.ReturnItem.Quantity
                     : -item.ReturnItem.RecognizedUnitAmount * item.ReturnItem.Quantity)
             })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
         foreach (var item in exchangeReturnAdjustmentsByMonth)
             GetAccumulator(item.Year, item.Month).ExchangeReturnAdjustmentNio += item.Amount;
 
@@ -438,14 +475,20 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
             .Select(movement => new
             {
                 Movement = movement,
-                LocalDate = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(movement.MovementDate, ManaguaTimeZoneId)
+                LocalDate = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(movement.MovementDate, ManaguaTimeZoneId),
+                Category = includeExpenseCategories && movement.ExpenseCategory != null ? movement.ExpenseCategory.Name : "Sin categoría"
             })
-            .GroupBy(item => new { item.LocalDate.Year, item.LocalDate.Month })
-            .Select(group => new { group.Key.Year, group.Key.Month, Amount = group.Sum(item => item.Movement.Amount) })
-            .ToListAsync();
+            .GroupBy(item => new { item.LocalDate.Year, item.LocalDate.Month, item.Category })
+            .Select(group => new { group.Key.Year, group.Key.Month, group.Key.Category, Amount = group.Sum(item => item.Movement.Amount) })
+            .ToListAsync(cancellationToken);
 
         foreach (var item in expensesByMonth)
-            GetAccumulator(item.Year, item.Month).ManualExpensesNio += item.Amount;
+        {
+            var totals = GetAccumulator(item.Year, item.Month);
+            totals.ManualExpensesNio += item.Amount;
+            if (includeExpenseCategories)
+                totals.ExpensesByCategory.Add(new DashboardExpenseDTO(item.Category, item.Amount));
+        }
 
         var lostIssuesByMonth = await _context.ProductInventoryIssues.AsNoTracking()
             .Where(issue => (issue.ProductInventoryIssueStatusId == (int)ProductInventoryIssueStatusOption.ConfirmedLost ||
@@ -464,7 +507,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
                 group.Key.Month,
                 Amount = group.Sum(item => item.Issue.UnitCostNioAtIssue * item.Issue.Quantity)
             })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         foreach (var item in lostIssuesByMonth)
             GetAccumulator(item.Year, item.Month).LostInventoryIssuesNio += item.Amount;
@@ -484,7 +527,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
                 group.Key.Month,
                 Amount = group.Sum(item => item.Payment.InterestAmount)
             })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         foreach (var item in loanInterestByMonth)
             GetAccumulator(item.Year, item.Month).LoanInterestNio += item.Amount;
@@ -504,7 +547,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
                 group.Key.Month,
                 Amount = group.Sum(item => item.Shortage.LossAmountNio)
             })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         foreach (var item in purchaseShortagesByMonth)
             GetAccumulator(item.Year, item.Month).PurchaseShortageLossNio += item.Amount;
@@ -524,12 +567,12 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
                 group.Key.Month,
                 Amount = group.Sum(item => item.Refund.AmountNio)
             })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         foreach (var item in supplierRefundsByMonth)
             GetAccumulator(item.Year, item.Month).SupplierRefundsNio -= item.Amount;
 
-        await transaction.CommitAsync();
+        await transaction.CommitAsync(cancellationToken);
         return totalsByMonth;
     }
 
@@ -857,6 +900,7 @@ public class FinancialService(IApplicationDbContext context) : IFinancialService
         public decimal ExchangeOutboundProfitNio { get; set; }
         public decimal ExchangeReturnAdjustmentNio { get; set; }
         public decimal ManualExpensesNio { get; set; }
+        public List<DashboardExpenseDTO> ExpensesByCategory { get; } = [];
         public decimal LoanInterestNio { get; set; }
         public decimal LostInventoryIssuesNio { get; set; }
         public decimal PurchaseShortageLossNio { get; set; }
