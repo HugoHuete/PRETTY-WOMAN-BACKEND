@@ -1597,6 +1597,9 @@ public class SaleService(
 
     private static IQueryable<Sale> ApplySaleFilters(IQueryable<Sale> salesQuery, SaleQueryDTO query)
     {
+        if (query.HasPendingSelection is bool pending)
+            salesQuery = salesQuery.Where(sale => sale.ProductHolds.Any(hold =>
+                hold.ProductHoldStatusId == (int)ProductHoldStatusOption.Active) == pending);
         if (query.SaleStatusId.HasValue)
             salesQuery = salesQuery.Where(sale => sale.SaleStatusId == query.SaleStatusId.Value);
         if (query.SalePaymentStatusId.HasValue)

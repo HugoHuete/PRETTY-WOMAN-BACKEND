@@ -4,6 +4,7 @@ public class SaleQueryDTO
 {
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = 20;
+    public bool? HasPendingSelection { get; set; }
     public int? SaleStatusId { get; set; }
     public int? SalePaymentStatusId { get; set; }
     public int? SaleChannelId { get; set; }

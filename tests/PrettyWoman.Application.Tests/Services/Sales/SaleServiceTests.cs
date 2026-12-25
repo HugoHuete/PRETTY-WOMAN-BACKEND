@@ -338,6 +338,34 @@ public class SaleServiceTests
     }
 
     [Fact]
+    public async Task GetAllAsync_FiltersPendingSelectionsBeforePagination()
+    {
+        await using var context = CreateContext();
+        await SeedCatalogAsync(context);
+        var saleDate = new DateTime(2026, 12, 24, 18, 0, 0, DateTimeKind.Utc);
+        var pending = new Sale { UserId = "seller", SaleDate = saleDate, SaleChannelId = (int)SaleChannelOption.InStoreSale };
+        var resolved = new Sale { UserId = "seller", SaleDate = saleDate.AddMinutes(1), SaleChannelId = (int)SaleChannelOption.InStoreSale };
+        context.Sales.AddRange(pending, resolved);
+        context.ProductHolds.AddRange(
+            new ProductHold { Sale = pending, HoldReason = "Selección activa", Quantity = 1 },
+            new ProductHold
+            {
+                Sale = resolved,
+                HoldReason = "Selección resuelta",
+                Quantity = 1,
+                ProductHoldStatusId = (int)ProductHoldStatusOption.NotSelected
+            });
+        await context.SaveChangesAsync();
+
+        var page = await CreateService(context).GetAllAsync(new SaleQueryDTO { HasPendingSelection = true, PageSize = 1 });
+
+        Assert.Equal(1, page.TotalCount);
+        var sale = Assert.Single(page.Items);
+        Assert.Equal(pending.Id, sale.Id);
+        Assert.True(sale.HasPendingSelection);
+    }
+
+    [Fact]
     public async Task GetAllAsync_FiltersByProductCodeAndClientContactBeforePagination()
     {
         await using var context = CreateContext();
